@@ -72,6 +72,40 @@ export async function findPartner(body: LoginBody): Promise<
   };
 }
 
+export async function findAdmin(body: LoginBody): Promise<
+  | { admin: { name: string; email: string }; token: string }
+  | { error: string }
+> {
+  const email = body.email?.trim().toLowerCase() ?? "";
+  const password = body.password ?? "";
+  if (!email || !password) {
+    return { error: "Enter your admin email and password." };
+  }
+
+  const { data, error } = await supabase
+    .from("users")
+    .select("id, role, first_name, second_name, last_name, email, phone, password_hash")
+    .eq("email", email)
+    .maybeSingle();
+
+  if (error) {
+    console.error(`admin login lookup failed: ${error.code ?? ""} ${error.message}`);
+    return { error: "Could not look up the admin account. Please try again." };
+  }
+  if (!data || data.role !== "admin" || !passwordMatches(password, data.password_hash)) {
+    return { error: "The admin email or password is not correct." };
+  }
+
+  const row = data as UserRow & { id: string; role: string };
+  return {
+    admin: {
+      name: displayName(row) || "Admin",
+      email: row.email,
+    },
+    token: createSessionToken(row.id, row.role),
+  };
+}
+
 function displayName(row: UserRow): string {
   return [row.first_name, row.second_name, row.last_name]
     .map((part) => part?.trim() ?? "")

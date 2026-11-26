@@ -18,7 +18,7 @@ The partner feature and verified-shop feed are foundations, not a finished produ
 - `frontend`: the single Expo / React Native app and its root package/configuration.
 - `frontend/customer`: customer screens, data, and components.
 - `frontend/partner`: partner screens, data, and components used by the same app.
-- `frontend/admin`: reserved for admin screens; backend authorization and admin APIs are not implemented.
+- `frontend/admin`: admin sign-in and pending-shop review screens; the backend enforces the admin role.
 - `frontend/shared`: code used by multiple role modules, such as the API base URL.
 - `backend`: Node.js TypeScript HTTP API and server-side Supabase client.
 - `backend/sql`: SQL setup scripts that must be applied to Supabase by an authorized person.
@@ -46,10 +46,11 @@ Theme colors and switching live in `customer/src/ui/theme.tsx`. Search, shop, an
 3. The backend `/partner/signup` and `/partner/login` routes create/check partner accounts. `src/authToken.ts` signs short-lived tokens using the backend-only secret.
 4. An authenticated partner submits shop name, description, phone, address, area, city, state, PIN code, main category, starting price, simultaneous chair/barber capacity, optional HTTPS photo URL, a map pin, service names/prices/durations/audiences, and weekly opening hours to `POST /partner/shops`. The pin saves latitude and longitude. The partner may tap the map or choose to use the phone's location.
 5. New applications start with `verification_status = pending`. Partners can view their own applications at `GET /partner/shops`.
-6. Public `GET /shops` calls `listVerifiedShops()` and returns only records whose status is `verified`. Pending and rejected applications must not be shown to customers.
-7. Partners can open a shop's booking schedule, view customer contact details and payment state, cancel or complete confirmed bookings, and mark pay-at-shop payments as received. Capacity is a single simultaneous-appointment count shared across chairs/barbers.
+6. Admins sign in through `POST /admin/login`, list pending submissions at `GET /admin/shops`, and approve one through `POST /admin/shops/:id/approve`. Admin accounts are not created through public signup; an authorized database administrator must promote an existing user account to the `admin` role.
+7. Public `GET /shops` calls `listVerifiedShops()` and returns only records whose status is `verified`. Pending and rejected applications must not be shown to customers.
+9. Partners can open a shop's booking schedule, view customer contact details and payment state, cancel or complete confirmed bookings, and mark pay-at-shop payments as received. Capacity is a single simultaneous-appointment count shared across chairs/barbers.
 
-Important backend files: `backend/src/server.ts` defines routes; `backend/src/partner.ts` validates and reads shop data; `backend/src/signup.ts` and `backend/src/login.ts` handle accounts; `backend/src/supabase.ts` owns the server-side database client.
+Important backend files: `backend/src/server.ts` defines routes; `backend/src/partner.ts` validates and reads partner data; `backend/src/admin.ts` loads and approves pending shops; `backend/src/signup.ts` and `backend/src/login.ts` handle accounts; `backend/src/supabase.ts` owns the server-side database client.
 
 ## Database setup and current limits
 
@@ -57,13 +58,13 @@ Run the relevant scripts in this order: `backend/sql/users-signup.sql`, `backend
 
 The backend expects server-only `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` variables, documented as placeholders in `backend/.env.example`. Configure a Razorpay Payment Link webhook for `POST /webhooks/razorpay`, including the `payment_link.paid` event and the same webhook secret. Keep these values only in the backend environment; do not paste them into chat or put them in the mobile app. The API validates the webhook signature and amount. Late or mismatched captured payments, and partner-cancelled paid appointments, are marked for manual refund review; automatic refunds are not implemented.
 
-The `frontend/admin` folder is reserved; there is no admin UI, admin role, or verification API yet. Shop verification still needs a safe, authorized review workflow. Do not make pending shops public or describe manual database edits as a finished moderation feature.
+Shop approval is available only through the authenticated admin API and admin screen. The API trusts only signed sessions whose role is `admin`; never add public admin signup or let the app update verification status directly through Supabase. Customer shop results refresh when returning from the admin screen and include verified shops only.
 
 The following are not implemented as live features:
 
-- Admin UI, admin authorization, or shop verification operations.
+- Admin role promotion still requires a trusted administrator to update the existing account role in Supabase; this workspace does not create admin accounts or execute remote SQL.
 - Automatic refunds for late or mismatched Razorpay payments.
-- Staff calendars, photo upload, customer reviews, and admin moderation.
+- Staff calendars, photo upload, customer reviews, and rejection tools for admins.
 - Production hosting and a production HTTPS API address.
 - Expo Go can preview the map without extra setup. A standalone Android Play Store build needs Google Maps SDK/API-key configuration; the key has not been supplied or configured. Never hardcode a key in the app.
 
@@ -82,6 +83,6 @@ Use `EXPO_PUBLIC_API_URL` for the API address when configuring a build. Developm
 
 ## Last known implementation checkpoint
 
-The single Expo app is rooted at `frontend`; customer and partner features are organized under their respective folders and use one shared API configuration. Partner listings collect services, opening hours, map location, and simultaneous capacity. Customer bookings use live backend availability, atomic reservations, pay-at-shop confirmation, and Razorpay payment links/webhooks. Apply the documented SQL scripts and configure a public HTTPS backend and Razorpay webhook before testing real bookings.
+The single Expo app is rooted at `frontend`; customer, partner, and admin features are organized under their respective folders and use one shared API configuration. Admins can inspect pending shop details and approve applications through role-protected backend routes; an authorized database administrator must promote an existing user account to the `admin` role. Approved shops are included in the customer feed, which remains limited to verified shops. Partner listings collect services, opening hours, map location, and simultaneous capacity. Customer bookings use live backend availability, atomic reservations, pay-at-shop confirmation, and Razorpay payment links/webhooks. Apply the documented SQL scripts and configure a public HTTPS backend and Razorpay webhook before testing real bookings.
 
 No Supabase migration or deployment was performed. No secret values were read. Update this checkpoint after later implementation or validation work.

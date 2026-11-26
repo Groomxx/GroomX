@@ -32,6 +32,7 @@ import { useTheme, type AppColors } from "../ui/theme";
 type DiscoverScreenProps = {
   customerName: string | null;
   onOpenAccount: () => void;
+  onOpenAdmin: () => void;
   onOpenCategory: (category: Category) => void;
   onOpenShop: (shop: Shop) => void;
   shops: Shop[];
@@ -54,6 +55,7 @@ function useDiscoverStyles() {
 export function DiscoverScreen({
   customerName,
   onOpenAccount,
+  onOpenAdmin,
   onOpenCategory,
   onOpenShop,
   shops: shopSource,
@@ -121,13 +123,18 @@ export function DiscoverScreen({
                 <Text style={styles.guest}>{customerName ?? "Guest User"}</Text>
               </View>
             </Pressable>
-            <Pressable style={styles.bell} onPress={toggle} hitSlop={8}>
-              <MaterialCommunityIcons
-                name={colors.mode === "light" ? "weather-night" : "white-balance-sunny"}
-                size={20}
-                color={colors.text}
-              />
-            </Pressable>
+            <View style={styles.headerActions}>
+              <Pressable accessibilityRole="button" onPress={onOpenAdmin} style={styles.adminLink}>
+                <Text style={styles.adminLinkText}>Admin</Text>
+              </Pressable>
+              <Pressable style={styles.bell} onPress={toggle} hitSlop={8}>
+                <MaterialCommunityIcons
+                  name={colors.mode === "light" ? "weather-night" : "white-balance-sunny"}
+                  size={20}
+                  color={colors.text}
+                />
+              </Pressable>
+            </View>
           </View>
 
           <View style={styles.searchRow}>
@@ -619,6 +626,22 @@ function createDiscoverStyles(colors: AppColors) {
     alignItems: "center",
     justifyContent: "space-between",
     marginTop: 8,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  adminLink: {
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  adminLinkText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: "700",
   },
   identity: {
     flexDirection: "row",

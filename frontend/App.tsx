@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { StatusBar } from "expo-status-bar";
 import { BackHandler, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -21,6 +21,7 @@ import { HomeScreen } from "./customer/src/screens/HomeScreen";
 import { ShopScreen } from "./customer/src/screens/ShopScreen";
 import { SlotsScreen } from "./customer/src/screens/SlotsScreen";
 import PartnerScreen from "./partner/screens/PartnerScreen";
+import AdminScreen from "./admin/screens/AdminScreen";
 
 export default function App() {
   return (
@@ -39,6 +40,7 @@ function AppRoot() {
   const [customerToken, setCustomerToken] = useState("");
   const [accountOpen, setAccountOpen] = useState(false);
   const [partnerOpen, setPartnerOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [pendingCategory, setPendingCategory] = useState<Category | null>(null);
   const [pendingShop, setPendingShop] = useState<Shop | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
@@ -129,10 +131,28 @@ function AppRoot() {
     closeShop();
   }
 
+  const closeAdmin = useCallback(() => {
+    setAdminOpen(false);
+    setShopsLoading(true);
+    getVerifiedShops()
+      .then((loadedShops) => {
+        setPartnerShops(loadedShops);
+        setShopLoadError("");
+      })
+      .catch((error: unknown) => {
+        setShopLoadError(error instanceof Error ? error.message : "Could not load shops.");
+      })
+      .finally(() => setShopsLoading(false));
+  }, []);
+
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (partnerOpen) {
         setPartnerOpen(false);
+        return true;
+      }
+      if (adminOpen) {
+        closeAdmin();
         return true;
       }
       if (accountOpen) {
@@ -161,7 +181,7 @@ function AppRoot() {
     });
 
     return () => subscription.remove();
-  }, [accountOpen, partnerOpen, pendingCategory, pendingShop, signedIn, bookingOpen, selectedShop, selectedCategory]);
+  }, [accountOpen, partnerOpen, adminOpen, pendingCategory, pendingShop, signedIn, bookingOpen, selectedShop, selectedCategory, closeAdmin]);
 
   function logout() {
     setSignedIn(false);
@@ -182,6 +202,7 @@ function AppRoot() {
     <DiscoverScreen
       customerName={customer?.name ?? null}
       onOpenAccount={() => setAccountOpen(true)}
+      onOpenAdmin={() => setAdminOpen(true)}
       onOpenCategory={openCategory}
       onOpenShop={requestShop}
       shops={visibleShops}
@@ -189,7 +210,9 @@ function AppRoot() {
       shopsLoading={shopsLoading}
     />
   );
-  if (partnerOpen) {
+  if (adminOpen) {
+    screen = <AdminScreen onBack={closeAdmin} />;
+  } else if (partnerOpen) {
     screen = <PartnerScreen onBack={() => setPartnerOpen(false)} />;
   } else if (accountOpen && customer) {
     screen = <AccountScreen customer={customer} customerToken={customerToken} onBack={() => setAccountOpen(false)} onLogout={logout} />;

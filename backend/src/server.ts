@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createSessionToken, readSessionToken } from "./authToken.ts";
+import { approveShopApplication, listPendingShopApplications } from "./admin.ts";
 import {
   BookingError,
   createBooking,
@@ -12,7 +13,7 @@ import {
   processRazorpayWebhook,
   updatePartnerBooking,
 } from "./bookings.ts";
-import { findCustomer, findPartner, type LoginBody } from "./login.ts";
+import { findAdmin, findCustomer, findPartner, type LoginBody } from "./login.ts";
 import {
   createShopApplication,
   listOwnerShops,
@@ -245,12 +246,42 @@ async function handlePartnerLogin(req: IncomingMessage, res: ServerResponse): Pr
   }
 }
 
+async function handleAdminLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = await readBody(req, res, isLoginBody);
+  if (!body) {
+    return;
+  }
+
+  try {
+    const result = await findAdmin(body);
+    if ("error" in result) {
+      send(res, 401, { error: result.error });
+      return;
+    }
+    send(res, 200, result);
+  } catch (error) {
+    console.error("Admin login request failed:", error);
+    send(res, 500, { error: "Could not log in. Please try again." });
+  }
+}
+
 function partnerSession(req: IncomingMessage, res: ServerResponse) {
   const authorization = req.headers.authorization ?? "";
   const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
   const session = token ? readSessionToken(token) : null;
   if (!session || session.role !== "shop_owner") {
     send(res, 401, { error: "Log in with a partner account to continue." });
+    return null;
+  }
+  return session;
+}
+
+function adminSession(req: IncomingMessage, res: ServerResponse) {
+  const authorization = req.headers.authorization ?? "";
+  const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  const session = token ? readSessionToken(token) : null;
+  if (!session || session.role !== "admin") {
+    send(res, 401, { error: "Log in with an admin account to continue." });
     return null;
   }
   return session;
@@ -430,6 +461,41 @@ async function handlePartnerShops(req: IncomingMessage, res: ServerResponse): Pr
   }
 }
 
+async function handleAdminShops(req: IncomingMessage, res: ServerResponse, shopId?: string): Promise<void> {
+  if (!adminSession(req, res)) {
+    return;
+  }
+
+  if (req.method === "GET" && !shopId) {
+    try {
+      send(res, 200, { shops: await listPendingShopApplications() });
+    } catch (error) {
+      console.error("Pending shop applications could not be loaded:", error);
+      send(res, 500, { error: "Could not load pending shop applications." });
+    }
+    return;
+  }
+
+  if (req.method === "POST" && shopId) {
+    try {
+      const approved = await approveShopApplication(shopId);
+      if (!approved) {
+        send(res, 409, { error: "This application is no longer pending. Refresh the list." });
+        return;
+      }
+      send(res, 200, { ok: true });
+    } catch (error) {
+      console.error("Shop application approval failed:", error);
+      send(res, 500, { error: "Could not approve this shop application." });
+    }
+    return;
+  }
+
+  send(res, 405, { error: "Use GET to list applications or POST to approve one." }, {
+    allow: "GET, POST, OPTIONS",
+  });
+}
+
 async function handlePublicShops(res: ServerResponse): Promise<void> {
   try {
     send(res, 200, { shops: await listVerifiedShops() });
@@ -485,6 +551,23 @@ const server = createServer((req, res) => {
     } else {
       void handlePartnerLogin(req, res);
     }
+    return;
+  }
+  if (path === "/admin/login") {
+    if (req.method !== "POST") {
+      send(res, 405, { error: "Use POST for this endpoint." }, { allow: "POST, OPTIONS" });
+      return;
+    }
+    void handleAdminLogin(req, res);
+    return;
+  }
+  if (path === "/admin/shops") {
+    void handleAdminShops(req, res);
+    return;
+  }
+  const adminApprovalMatch = path.match(/^\/admin\/shops\/([0-9a-f-]+)\/approve$/i);
+  if (adminApprovalMatch) {
+    void handleAdminShops(req, res, adminApprovalMatch[1]);
     return;
   }
   if (path === "/partner/shops") {

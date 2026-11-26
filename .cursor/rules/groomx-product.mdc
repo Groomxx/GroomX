@@ -1,0 +1,87 @@
+---
+description: GroomX product, architecture, workflow, and build notes
+alwaysApply: true
+---
+
+# GroomX project notes
+
+Use this file as the current project handoff when a new chat starts. It describes what exists today; distinguish working code from planned product features. Keep explanations and code simple and readable.
+
+## Product direction
+
+GroomX is one India-wide salon and barber marketplace app, published as one app on the Play Store. Keep one Expo project rooted at `frontend`; organize role-specific source under `frontend/customer`, `frontend/partner`, and `frontend/admin`, with shared app utilities under `frontend/shared`. Keep the backend as one project under `backend`. Shop owners apply to list a shop. Customers should see only verified partner shops in production, browse details, and book appointments. The customer should be able to pay online through Razorpay or pay at the shop. The agreed booking direction is automatic confirmation when a valid slot is available.
+
+The partner feature and verified-shop feed are foundations, not a finished production marketplace. Customer booking and Razorpay webhook code now exist, but require the Supabase migration, deployed HTTPS API, and Razorpay dashboard configuration before they work in production.
+
+## Workspace map
+
+- `frontend`: the single Expo / React Native app and its root package/configuration.
+- `frontend/customer`: customer screens, data, and components.
+- `frontend/partner`: partner screens, data, and components used by the same app.
+- `frontend/admin`: reserved for admin screens; backend authorization and admin APIs are not implemented.
+- `frontend/shared`: code used by multiple role modules, such as the API base URL.
+- `backend`: Node.js TypeScript HTTP API and server-side Supabase client.
+- `backend/sql`: SQL setup scripts that must be applied to Supabase by an authorized person.
+- `.cursor/rules/groomx-product.mdc`: these project and handoff notes.
+
+The mobile app calls the backend API. It must not connect directly to Supabase or contain its secret key. Keep secrets in the backend environment file; do not read, print, copy, or commit secret values.
+
+## Customer app flow
+
+1. `frontend/index.ts` starts `frontend/App.tsx`.
+2. `App.tsx` owns the current screen and role navigation state. Its first screen is `customer/src/screens/DiscoverScreen.tsx`.
+3. On startup, `App.tsx` calls `customer/src/data/marketplace.ts`, which requests `GET /shops` from the backend and maps verified partner listings to the customer `Shop` type in `customer/src/data/shops.ts`.
+4. In development only, static sample shops are added and labeled as demos. A production build uses partner listings only. Loading, error, and empty states are shown.
+5. Search and shop cards are rendered in `customer/src/screens/DiscoverScreen.tsx`; choosing a category opens `HomeScreen.tsx`, and choosing a shop opens `ShopScreen.tsx`.
+6. A guest is asked to sign up or log in before opening a category or shop. `customer/src/screens/AuthScreen.tsx` calls the backend customer `/signup` and `/login` routes. `AccountScreen.tsx` shows signed-in customer details. Partner sign-in opens the partner module inside the same app.
+7. `customer/src/screens/ShopScreen.tsx` lets customers browse partner service catalogues and weekly opening hours, filter services by Men, Women, or Children, select multiple services, and see their combined estimated time and price. `SlotsScreen.tsx` loads real availability for the next 14 days, offers pay-at-shop or Razorpay, and submits bookings to the backend. Pay-at-shop appointments confirm immediately when capacity is available; online appointments confirm after the signed Razorpay webhook. `AccountScreen.tsx` displays booking status and pending payment links.
+8. Shop cards use a compact photo on the left with shop details on the right. Ratings are shown as five visual stars (including half-stars) and a review count, not as a visible numeric average. Tapping the rating opens the reviews panel. Demo shops show clearly labeled sample comments; partner shops have no written review feed yet. The shop detail screen keeps a large cover photo, a tappable address for directions, and a half-screen map when the shop has saved coordinates.
+
+Theme colors and switching live in `customer/src/ui/theme.tsx`. Search, shop, and screen helpers should use the existing shared data and UI patterns.
+
+## Partner listing flow
+
+1. `frontend/partner/screens/PartnerScreen.tsx` provides partner signup/login and the shop application flow in the single app.
+2. `frontend/partner/lib/partner-api.ts` calls backend partner routes. A successful partner session token is stored with Expo SecureStore on the device.
+3. The backend `/partner/signup` and `/partner/login` routes create/check partner accounts. `src/authToken.ts` signs short-lived tokens using the backend-only secret.
+4. An authenticated partner submits shop name, description, phone, address, area, city, state, PIN code, main category, starting price, simultaneous chair/barber capacity, optional HTTPS photo URL, a map pin, service names/prices/durations/audiences, and weekly opening hours to `POST /partner/shops`. The pin saves latitude and longitude. The partner may tap the map or choose to use the phone's location.
+5. New applications start with `verification_status = pending`. Partners can view their own applications at `GET /partner/shops`.
+6. Public `GET /shops` calls `listVerifiedShops()` and returns only records whose status is `verified`. Pending and rejected applications must not be shown to customers.
+7. Partners can open a shop's booking schedule, view customer contact details and payment state, cancel or complete confirmed bookings, and mark pay-at-shop payments as received. Capacity is a single simultaneous-appointment count shared across chairs/barbers.
+
+Important backend files: `backend/src/server.ts` defines routes; `backend/src/partner.ts` validates and reads shop data; `backend/src/signup.ts` and `backend/src/login.ts` handle accounts; `backend/src/supabase.ts` owns the server-side database client.
+
+## Database setup and current limits
+
+Run the relevant scripts in this order: `backend/sql/users-signup.sql`, `backend/sql/users-login.sql`, `backend/sql/partner-marketplace.sql`, `backend/sql/partner-shop-details.sql`, and `backend/sql/booking-system.sql`. The booking migration adds a default capacity of one for existing shops, a bookings table, and RPCs for atomic reservation and payment confirmation. Both RPCs serialize on the shop row and recheck overlap before committing capacity. These scripts have not been applied to the live Supabase project from this workspace. Do not execute remote SQL or deploy without the user's clear approval.
+
+The backend expects server-only `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` variables, documented as placeholders in `backend/.env.example`. Configure a Razorpay Payment Link webhook for `POST /webhooks/razorpay`, including the `payment_link.paid` event and the same webhook secret. Keep these values only in the backend environment; do not paste them into chat or put them in the mobile app. The API validates the webhook signature and amount. Late or mismatched captured payments, and partner-cancelled paid appointments, are marked for manual refund review; automatic refunds are not implemented.
+
+The `frontend/admin` folder is reserved; there is no admin UI, admin role, or verification API yet. Shop verification still needs a safe, authorized review workflow. Do not make pending shops public or describe manual database edits as a finished moderation feature.
+
+The following are not implemented as live features:
+
+- Admin UI, admin authorization, or shop verification operations.
+- Automatic refunds for late or mismatched Razorpay payments.
+- Staff calendars, photo upload, customer reviews, and admin moderation.
+- Production hosting and a production HTTPS API address.
+- Expo Go can preview the map without extra setup. A standalone Android Play Store build needs Google Maps SDK/API-key configuration; the key has not been supplied or configured. Never hardcode a key in the app.
+
+Use `EXPO_PUBLIC_API_URL` for the API address when configuring a build. Development currently has a local-network fallback in the app code. Do not change laptop, administrator, firewall, or other system settings; ask the user before any such change.
+
+## Build and safety rules
+
+- Make small, focused changes and explain them in plain language.
+- Keep TypeScript strict; use the existing helpers, naming, formatting, and UI components.
+- Show loading, empty, and error states. Do not show a success state when an API call failed.
+- Do not imply that sample availability is a real booking or that a payment occurred.
+- Do not read `.env` contents, expose credentials, commit secrets, run SQL, or deploy unless the user specifically authorizes it.
+- Do not stop or replace terminals/processes started by the user.
+- For a phone test, run `npm start` from `frontend` and open the single app with Expo Go on the same Wi-Fi. Do not alter Windows firewall or laptop settings; do not use the `exp.direct` tunnel.
+- After customer or partner changes, run `npx tsc --noEmit` in that app. Run `npx expo lint` when its lint setup is available. The backend can be checked with `npx tsc --noEmit`.
+
+## Last known implementation checkpoint
+
+The single Expo app is rooted at `frontend`; customer and partner features are organized under their respective folders and use one shared API configuration. Partner listings collect services, opening hours, map location, and simultaneous capacity. Customer bookings use live backend availability, atomic reservations, pay-at-shop confirmation, and Razorpay payment links/webhooks. Apply the documented SQL scripts and configure a public HTTPS backend and Razorpay webhook before testing real bookings.
+
+No Supabase migration or deployment was performed. No secret values were read. Update this checkpoint after later implementation or validation work.

@@ -1,0 +1,16 @@
+{
+  "name": "groomx-backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file=.env --experimental-strip-types src/server.ts",
+    "connect": "node --env-file=.env --experimental-strip-types src/connect.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.86.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "~6.0.3"
+  }
+}

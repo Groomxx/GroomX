@@ -1,0 +1,511 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createSessionToken, readSessionToken } from "./authToken.ts";
+import {
+  BookingError,
+  createBooking,
+  getAvailability,
+  isBookingRequest,
+  isPartnerBookingUpdate,
+  listCustomerBookings,
+  listPartnerBookings,
+  markPartnerBookingPaid,
+  processRazorpayWebhook,
+  updatePartnerBooking,
+} from "./bookings.ts";
+import { findCustomer, findPartner, type LoginBody } from "./login.ts";
+import {
+  createShopApplication,
+  listOwnerShops,
+  listVerifiedShops,
+  type ShopApplicationService,
+  type ShopApplicationOpeningHour,
+  type ShopApplicationBody,
+} from "./partner.ts";
+import { createPartnerUser, createUser, type SignupBody } from "./signup.ts";
+
+const port = 3000;
+const maxBodyBytes = 1024 * 1024;
+
+class PayloadTooLargeError extends Error {}
+
+function send(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+): void {
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "content-type, authorization, x-razorpay-signature",
+    "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
+    ...extraHeaders,
+  });
+  res.end(JSON.stringify(body));
+}
+
+async function readRawBody(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > maxBodyBytes) {
+      throw new PayloadTooLargeError();
+    }
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  return JSON.parse((await readRawBody(req)).toString("utf8"));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasOnlyStringFields(value: unknown, fields: string[]): boolean {
+  return isRecord(value) && fields.every((field) => value[field] === undefined || typeof value[field] === "string");
+}
+
+function isSignupBody(value: unknown): value is SignupBody {
+  return hasOnlyStringFields(value, ["firstName", "secondName", "lastName", "phone", "email", "password"]);
+}
+
+function isLoginBody(value: unknown): value is LoginBody {
+  return hasOnlyStringFields(value, ["email", "phone", "password"]);
+}
+
+function isShopApplicationBody(value: unknown): value is ShopApplicationBody {
+  if (!isRecord(value) || !hasOnlyStringFields(value, [
+    "name",
+    "description",
+    "phone",
+    "address",
+    "area",
+    "city",
+    "state",
+    "postalCode",
+    "category",
+    "priceFrom",
+    "bookingCapacity",
+    "photoUrl",
+    "latitude",
+    "longitude",
+  ])) {
+    return false;
+  }
+
+  return Array.isArray(value.services) &&
+    value.services.every(isShopApplicationService) &&
+    Array.isArray(value.openingHours) &&
+    value.openingHours.every(isShopApplicationOpeningHour);
+}
+
+function isShopApplicationService(value: unknown): value is ShopApplicationService {
+  if (!isRecord(value) || !hasOnlyStringFields(value, ["name", "minutes", "price"])) {
+    return false;
+  }
+
+  return Array.isArray(value.audiences) &&
+    value.audiences.every((audience) =>
+      audience === "men" || audience === "women" || audience === "children",
+    );
+}
+
+function isShopApplicationOpeningHour(value: unknown): value is ShopApplicationOpeningHour {
+  return isRecord(value) &&
+    hasOnlyStringFields(value, ["day", "opensAt", "closesAt"]) &&
+    typeof value.open === "boolean";
+}
+
+async function readBody<T>(
+  req: IncomingMessage,
+  res: ServerResponse,
+  isValid: (value: unknown) => value is T,
+): Promise<T | null> {
+  const contentType = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") {
+    send(res, 415, { error: "Send the form as JSON." });
+    return null;
+  }
+
+  try {
+    const value = await readJson(req);
+    if (!isValid(value)) {
+      send(res, 400, { error: "The form contains invalid fields." });
+      return null;
+    }
+    return value;
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      send(res, 413, { error: "The form is too large." });
+      return null;
+    }
+    if (error instanceof SyntaxError) {
+      send(res, 400, { error: "The form could not be read as JSON." });
+      return null;
+    }
+    console.error("Request body could not be read:", error);
+    send(res, 400, { error: "The form could not be read." });
+    return null;
+  }
+}
+
+async function handleSignup(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = await readBody(req, res, isSignupBody);
+  if (!body) {
+    return;
+  }
+
+  try {
+    const result = await createUser(body);
+    if (result.problem || !result.userId) {
+      send(res, 400, { error: result.problem ?? "Could not create the customer account." });
+      return;
+    }
+    send(res, 201, {
+      token: createSessionToken(result.userId, "customer"),
+      customer: {
+        name: [body.firstName, body.secondName, body.lastName].filter(Boolean).join(" "),
+        email: body.email?.trim().toLowerCase() ?? "",
+        phone: (body.phone ?? "").replace(/\D/g, ""),
+      },
+    });
+  } catch (error) {
+    console.error("Signup request failed:", error);
+    send(res, 500, { error: "Could not save the account. Please try again." });
+  }
+}
+
+async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = await readBody(req, res, isLoginBody);
+  if (!body) {
+    return;
+  }
+
+  try {
+    const result = await findCustomer(body);
+    if ("error" in result) {
+      send(res, 400, { error: result.error });
+      return;
+    }
+    send(res, 200, result);
+  } catch (error) {
+    console.error("Login request failed:", error);
+    send(res, 500, { error: "Could not log in. Please try again." });
+  }
+}
+
+async function handlePartnerSignup(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = await readBody(req, res, isSignupBody);
+  if (!body) {
+    return;
+  }
+
+  try {
+    const result = await createPartnerUser(body);
+    if (result.problem || !result.userId) {
+      send(res, 400, { error: result.problem ?? "Could not create the partner account." });
+      return;
+    }
+
+    send(res, 201, {
+      token: createSessionToken(result.userId, "shop_owner"),
+      partner: {
+        name: [body.firstName, body.secondName, body.lastName].filter(Boolean).join(" "),
+        email: body.email?.trim().toLowerCase() ?? "",
+        phone: (body.phone ?? "").replace(/\D/g, ""),
+      },
+    });
+  } catch (error) {
+    console.error("Partner signup request failed:", error);
+    send(res, 500, { error: "Could not create the partner account. Please try again." });
+  }
+}
+
+async function handlePartnerLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = await readBody(req, res, isLoginBody);
+  if (!body) {
+    return;
+  }
+
+  try {
+    const result = await findPartner(body);
+    if ("error" in result) {
+      send(res, 400, { error: result.error });
+      return;
+    }
+    send(res, 200, result);
+  } catch (error) {
+    console.error("Partner login request failed:", error);
+    send(res, 500, { error: "Could not log in. Please try again." });
+  }
+}
+
+function partnerSession(req: IncomingMessage, res: ServerResponse) {
+  const authorization = req.headers.authorization ?? "";
+  const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  const session = token ? readSessionToken(token) : null;
+  if (!session || session.role !== "shop_owner") {
+    send(res, 401, { error: "Log in with a partner account to continue." });
+    return null;
+  }
+  return session;
+}
+
+function customerSession(req: IncomingMessage, res: ServerResponse) {
+  const authorization = req.headers.authorization ?? "";
+  const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  const session = token ? readSessionToken(token) : null;
+  if (!session || session.role !== "customer") {
+    send(res, 401, { error: "Log in with a customer account to continue." });
+    return null;
+  }
+  return session;
+}
+
+function sendBookingError(res: ServerResponse, error: unknown, fallback: string): void {
+  if (error instanceof BookingError) {
+    send(res, error.statusCode, { error: error.message });
+    return;
+  }
+  console.error(fallback, error);
+  send(res, 500, { error: fallback });
+}
+
+async function handleAvailability(url: URL, res: ServerResponse): Promise<void> {
+  const shopId = url.searchParams.get("shopId") ?? "";
+  const date = url.searchParams.get("date") ?? "";
+  const serviceIdsValue = url.searchParams.get("serviceIds") ?? "";
+  const serviceIds = serviceIdsValue.split(",").filter(Boolean);
+  if (!shopId || !date || serviceIds.length === 0) {
+    send(res, 400, { error: "Choose a shop, date, and at least one service." });
+    return;
+  }
+  try {
+    send(res, 200, await getAvailability(shopId, date, serviceIds));
+  } catch (error) {
+    sendBookingError(res, error, "Could not load appointment availability.");
+  }
+}
+
+async function handleCustomerBookings(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const session = customerSession(req, res);
+  if (!session) {
+    return;
+  }
+  if (req.method === "GET") {
+    try {
+      send(res, 200, { bookings: await listCustomerBookings(session.userId) });
+    } catch (error) {
+      sendBookingError(res, error, "Could not load your bookings.");
+    }
+    return;
+  }
+  if (req.method !== "POST") {
+    send(res, 405, { error: "Use GET or POST for this endpoint." }, { allow: "GET, POST, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, isBookingRequest);
+  if (!body) {
+    return;
+  }
+  try {
+    send(res, 201, { booking: await createBooking(session.userId, body) });
+  } catch (error) {
+    sendBookingError(res, error, "Could not create this booking.");
+  }
+}
+
+async function handlePartnerBookings(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  bookingId?: string,
+): Promise<void> {
+  const session = partnerSession(req, res);
+  if (!session) {
+    return;
+  }
+  if (!bookingId && req.method === "GET") {
+    const shopId = url.searchParams.get("shopId") ?? "";
+    if (!shopId) {
+      send(res, 400, { error: "Choose a shop to view its bookings." });
+      return;
+    }
+    try {
+      send(res, 200, { bookings: await listPartnerBookings(session.userId, shopId) });
+    } catch (error) {
+      sendBookingError(res, error, "Could not load shop bookings.");
+    }
+    return;
+  }
+  if (!bookingId || req.method !== "PATCH") {
+    send(res, 405, { error: "Use GET for the shop schedule or PATCH to update a booking." }, { allow: "GET, PATCH, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, isPartnerBookingUpdate);
+  if (!body) {
+    return;
+  }
+  try {
+    if ("status" in body) {
+      await updatePartnerBooking(session.userId, bookingId, body.status);
+    } else {
+      await markPartnerBookingPaid(session.userId, bookingId);
+    }
+    send(res, 200, { ok: true });
+  } catch (error) {
+    sendBookingError(res, error, "Could not update this booking.");
+  }
+}
+
+async function handleRazorpayWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== "POST") {
+    send(res, 405, { error: "Use POST for this endpoint." }, { allow: "POST, OPTIONS" });
+    return;
+  }
+  const contentType = req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") {
+    send(res, 415, { error: "Razorpay webhook must be sent as JSON." });
+    return;
+  }
+  try {
+    const rawBody = await readRawBody(req);
+    const signature = req.headers["x-razorpay-signature"];
+    if (typeof signature !== "string") {
+      send(res, 401, { error: "Razorpay webhook signature is missing." });
+      return;
+    }
+    await processRazorpayWebhook(rawBody, signature);
+    send(res, 200, { ok: true });
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      send(res, 413, { error: "Razorpay webhook is too large." });
+      return;
+    }
+    sendBookingError(res, error, "Could not process the Razorpay webhook.");
+  }
+}
+
+async function handlePartnerShops(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const session = partnerSession(req, res);
+  if (!session) {
+    return;
+  }
+
+  if (req.method === "GET") {
+    try {
+      send(res, 200, { shops: await listOwnerShops(session.userId) });
+    } catch (error) {
+      console.error("Partner shops could not be loaded:", error);
+      send(res, 500, { error: "Could not load your shop applications." });
+    }
+    return;
+  }
+
+  if (req.method !== "POST") {
+    send(res, 405, { error: "Use GET or POST for this endpoint." }, { allow: "GET, POST, OPTIONS" });
+    return;
+  }
+
+  const body = await readBody(req, res, isShopApplicationBody);
+  if (!body) {
+    return;
+  }
+
+  try {
+    const result = await createShopApplication(session.userId, body);
+    if ("error" in result) {
+      send(res, 400, result);
+      return;
+    }
+    send(res, 201, result);
+  } catch (error) {
+    console.error("Shop application request failed:", error);
+    send(res, 500, { error: "Could not submit the shop application." });
+  }
+}
+
+async function handlePublicShops(res: ServerResponse): Promise<void> {
+  try {
+    send(res, 200, { shops: await listVerifiedShops() });
+  } catch (error) {
+    console.error("Verified shops could not be loaded:", error);
+    send(res, 500, { error: "Could not load shops right now." });
+  }
+}
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  const path = url.pathname;
+  if (req.method === "OPTIONS") {
+    send(res, 200, { ok: true });
+    return;
+  }
+  if (path === "/" && req.method === "GET") {
+    send(res, 200, { ok: true, message: "GroomX backend is running." });
+    return;
+  }
+  if (path === "/shops" && req.method === "GET") {
+    void handlePublicShops(res);
+    return;
+  }
+  if (path === "/availability" && req.method === "GET") {
+    void handleAvailability(url, res);
+    return;
+  }
+  if (path === "/bookings") {
+    void handleCustomerBookings(req, res);
+    return;
+  }
+  if (path === "/partner/bookings") {
+    void handlePartnerBookings(req, res, url);
+    return;
+  }
+  const partnerBookingMatch = path.match(/^\/partner\/bookings\/([0-9a-f-]+)$/i);
+  if (partnerBookingMatch) {
+    void handlePartnerBookings(req, res, url, partnerBookingMatch[1]);
+    return;
+  }
+  if (path === "/webhooks/razorpay") {
+    void handleRazorpayWebhook(req, res);
+    return;
+  }
+  if (path === "/partner/signup" || path === "/partner/login") {
+    if (req.method !== "POST") {
+      send(res, 405, { error: "Use POST for this endpoint." }, { allow: "POST, OPTIONS" });
+      return;
+    }
+    if (path === "/partner/signup") {
+      void handlePartnerSignup(req, res);
+    } else {
+      void handlePartnerLogin(req, res);
+    }
+    return;
+  }
+  if (path === "/partner/shops") {
+    void handlePartnerShops(req, res);
+    return;
+  }
+  if (path === "/signup" || path === "/login") {
+    if (req.method !== "POST") {
+      send(res, 405, { error: "Use POST for this endpoint." }, { allow: "POST, OPTIONS" });
+      return;
+    }
+    if (path === "/signup") {
+      void handleSignup(req, res);
+    } else {
+      void handleLogin(req, res);
+    }
+    return;
+  }
+  send(res, 404, { error: "Route not found." });
+});
+
+server.listen(port, "0.0.0.0", () => {
+  console.log(`GroomX backend listening on port ${port}.`);
+});

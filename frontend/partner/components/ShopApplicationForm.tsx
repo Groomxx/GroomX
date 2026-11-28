@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +11,12 @@ import {
 } from "react-native";
 import * as Location from "expo-location";
 import {
+  PARTNER_TERMS_CLOSING,
+  PARTNER_TERMS_INTRO,
+  PARTNER_TERMS_SECTIONS,
+  PARTNER_TERMS_VERSION,
+} from "../lib/partner-terms";
+import {
   type ServiceAudience,
   type ShopApplicationInput,
 } from "../lib/partner-api";
@@ -19,13 +26,21 @@ type ShopApplicationFormProps = {
   loading: boolean;
   error: string;
   notice: string;
+  termsAccepted: boolean;
   onChange: (shop: ShopApplicationInput) => void;
+  onTermsAcceptedChange: (accepted: boolean) => void;
   onSubmit: () => void;
 };
 
 type ShopLocation = {
   latitude: number;
   longitude: number;
+};
+
+type MapCoordinateEvent = {
+  nativeEvent: {
+    coordinate: ShopLocation;
+  };
 };
 
 const categories = ["haircut", "beard", "spa", "massage"] as const;
@@ -42,11 +57,15 @@ export function ShopApplicationForm({
   loading,
   error,
   notice,
+  termsAccepted,
   onChange,
+  onTermsAcceptedChange,
   onSubmit,
 }: ShopApplicationFormProps) {
   const mapRef = useRef<{ animateToRegion: (region: unknown, duration: number) => void } | null>(null);
   const [locationError, setLocationError] = useState("");
+  const [termsVisible, setTermsVisible] = useState(false);
+  const [termsRead, setTermsRead] = useState(false);
   const inputStyle = [styles.input];
   const location =
     shop.latitude && shop.longitude
@@ -302,14 +321,14 @@ export function ShopApplicationForm({
               <MapView
                 ref={mapRef}
                 initialRegion={defaultRegion}
-                onPress={(event) => chooseLocation(event.nativeEvent.coordinate)}
+                onPress={(event: MapCoordinateEvent) => chooseLocation(event.nativeEvent.coordinate)}
                 style={styles.map}
               >
                 {location ? (
                   <Marker
                     coordinate={location}
                     draggable
-                    onDragEnd={(event) => chooseLocation(event.nativeEvent.coordinate)}
+                    onDragEnd={(event: MapCoordinateEvent) => chooseLocation(event.nativeEvent.coordinate)}
                     title="Shop location"
                   />
                 ) : null}
@@ -327,10 +346,104 @@ export function ShopApplicationForm({
       {locationError ? <Text style={styles.error}>{locationError}</Text> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+      <View style={styles.termsCard}>
+        <Text style={styles.sectionHeading}>Terms & Conditions</Text>
+        <Text style={styles.hint}>
+          Read the Salon Partner Terms & Conditions before submitting your shop.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setTermsVisible(true)}
+          style={styles.readTermsButton}
+        >
+          <Text style={styles.readTermsText}>Read full partner terms</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: termsAccepted, disabled: !termsRead }}
+          disabled={!termsRead}
+          onPress={() => onTermsAcceptedChange(!termsAccepted)}
+          style={[styles.agreementRow, !termsRead && styles.agreementDisabled]}
+        >
+          <View style={[styles.checkbox, termsAccepted && styles.checkboxChecked]}>
+            {termsAccepted ? <Text style={styles.checkboxCheck}>✓</Text> : null}
+          </View>
+          <Text style={styles.agreementText}>
+            I have read and agree to the GroomX Salon Partner Terms & Conditions.
+          </Text>
+        </Pressable>
+        {!termsRead ? (
+          <Text style={styles.hint}>Open the terms and scroll to the end to enable agreement.</Text>
+        ) : null}
+      </View>
+      <Modal
+        visible={termsVisible}
+        animationType="slide"
+        onRequestClose={() => setTermsVisible(false)}
+      >
+        <View style={styles.termsModal}>
+          <View style={styles.termsModalHeader}>
+            <View style={styles.termsModalTitleGroup}>
+              <Text style={styles.termsModalTitle}>Salon Partner Terms & Conditions</Text>
+              <Text style={styles.termsVersion}>Version {PARTNER_TERMS_VERSION}</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close terms"
+              onPress={() => setTermsVisible(false)}
+              style={styles.closeTermsButton}
+            >
+              <Text style={styles.closeTermsText}>Close</Text>
+            </Pressable>
+          </View>
+          <ScrollView
+            style={styles.termsScroll}
+            contentContainerStyle={styles.termsContent}
+            showsVerticalScrollIndicator
+            scrollEventThrottle={16}
+            onScroll={(event) => {
+              const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+              if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 24) {
+                setTermsRead(true);
+              }
+            }}
+          >
+            <Text style={styles.termsIntro}>{PARTNER_TERMS_INTRO}</Text>
+            {PARTNER_TERMS_SECTIONS.map((section) => (
+              <View key={section.title} style={styles.termsSection}>
+                <Text style={styles.termsSectionTitle}>{section.title}</Text>
+                {section.clauses.map((clause, index) => (
+                  <Text key={`${section.title}-${index}`} style={styles.termsClause}>
+                    {`${index + 1}. ${clause}`}
+                  </Text>
+                ))}
+              </View>
+            ))}
+            <Text style={styles.termsClosing}>{PARTNER_TERMS_CLOSING}</Text>
+          </ScrollView>
+          <View style={styles.termsModalFooter}>
+            <Text style={styles.hint}>
+              {termsRead ? "You’ve reached the end of the terms." : "Scroll to the end to continue."}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !termsRead }}
+              disabled={!termsRead}
+              onPress={() => setTermsVisible(false)}
+              style={[styles.doneTermsButton, !termsRead && styles.disabled]}
+            >
+              <Text style={styles.doneTermsText}>Done reading</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+      {!termsAccepted ? (
+        <Text style={styles.hint}>Read and accept the terms to submit your shop.</Text>
+      ) : null}
       <Pressable
         onPress={onSubmit}
-        disabled={loading}
-        style={[styles.submitButton, loading && styles.disabled]}
+        disabled={loading || !termsAccepted}
+        style={[styles.submitButton, (loading || !termsAccepted) && styles.disabled]}
       >
         <Text style={styles.submitButtonText}>
           {loading ? "Sending..." : "Submit for verification"}
@@ -464,6 +577,145 @@ const styles = StyleSheet.create({
   },
   map: {
     flex: 1,
+  },
+  termsCard: {
+    backgroundColor: "#FFFFFF",
+    borderColor: "#D9D3CB",
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    gap: 10,
+  },
+  readTermsButton: {
+    alignSelf: "flex-start",
+    paddingVertical: 6,
+  },
+  readTermsText: {
+    color: "#1F6B4A",
+    fontSize: 15,
+    fontWeight: "700",
+    textDecorationLine: "underline",
+  },
+  agreementRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    paddingVertical: 4,
+  },
+  agreementDisabled: {
+    opacity: 0.55,
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderWidth: 1,
+    borderColor: "#827A72",
+    borderRadius: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 1,
+  },
+  checkboxChecked: {
+    backgroundColor: "#1F6B4A",
+    borderColor: "#1F6B4A",
+  },
+  checkboxCheck: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    lineHeight: 18,
+    fontWeight: "800",
+  },
+  agreementText: {
+    flex: 1,
+    color: "#1C1917",
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  termsModal: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+  },
+  termsModalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: "#D9D3CB",
+  },
+  termsModalTitleGroup: {
+    flex: 1,
+    gap: 4,
+  },
+  termsModalTitle: {
+    color: "#1C1917",
+    fontSize: 19,
+    fontWeight: "800",
+  },
+  termsVersion: {
+    color: "#6B6560",
+    fontSize: 12,
+  },
+  closeTermsButton: {
+    padding: 8,
+  },
+  closeTermsText: {
+    color: "#1F6B4A",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  termsScroll: {
+    flex: 1,
+  },
+  termsContent: {
+    padding: 18,
+    gap: 16,
+  },
+  termsIntro: {
+    color: "#3F3934",
+    fontSize: 15,
+    lineHeight: 23,
+  },
+  termsSection: {
+    gap: 8,
+  },
+  termsSectionTitle: {
+    color: "#1C1917",
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: "800",
+  },
+  termsClause: {
+    color: "#3F3934",
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  termsClosing: {
+    color: "#3F3934",
+    fontSize: 14,
+    lineHeight: 21,
+    paddingBottom: 8,
+  },
+  termsModalFooter: {
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderTopWidth: 1,
+    borderTopColor: "#D9D3CB",
+    gap: 10,
+  },
+  doneTermsButton: {
+    minHeight: 48,
+    borderRadius: 12,
+    backgroundColor: "#1F6B4A",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  doneTermsText: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "700",
   },
   error: {
     color: "#9B2C2C",

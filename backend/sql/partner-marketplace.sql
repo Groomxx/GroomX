@@ -1,4 +1,5 @@
--- Run after users-signup.sql. Partner listings stay private until verified.
+-- Run after users-signup.sql. Re-run to add the partner terms-acceptance fields.
+-- Partner listings stay private until verified.
 create table if not exists public.partner_shops (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references public.users(id) on delete cascade,
@@ -19,8 +20,14 @@ create table if not exists public.partner_shops (
   opening_hours jsonb not null default '[]'::jsonb check (jsonb_typeof(opening_hours) = 'array'),
   verification_status text not null default 'pending'
     check (verification_status in ('pending', 'verified', 'rejected')),
+  terms_accepted_at timestamptz,
+  terms_version text,
   created_at timestamptz not null default now()
 );
+
+alter table public.partner_shops
+  add column if not exists terms_accepted_at timestamptz,
+  add column if not exists terms_version text;
 
 create index if not exists partner_shops_owner_id_idx
   on public.partner_shops(owner_id);

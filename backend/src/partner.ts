@@ -15,6 +15,8 @@ export type ShopApplicationBody = {
   photoUrl?: string;
   latitude?: string;
   longitude?: string;
+  termsAccepted?: boolean;
+  termsVersion?: string;
   services?: ShopApplicationService[];
   openingHours?: ShopApplicationOpeningHour[];
 };
@@ -144,9 +146,13 @@ export async function createShopApplication(
   const photoUrl = clean(body.photoUrl);
   const latitude = Number(body.latitude);
   const longitude = Number(body.longitude);
+  const termsVersion = clean(body.termsVersion);
   const serviceInputs = body.services ?? [];
   const openingHourInputs = body.openingHours ?? [];
 
+  if (body.termsAccepted !== true || !termsVersion) {
+    return { error: "Read and accept the Salon Partner Terms & Conditions before submitting." };
+  }
   if (name.length < 2 || address.length < 5 || area.length < 2 || city.length < 2 || state.length < 2) {
     return { error: "Enter the shop name and full shop address." };
   }
@@ -262,6 +268,8 @@ export async function createShopApplication(
       latitude,
       longitude,
       verification_status: "pending",
+      terms_accepted_at: new Date().toISOString(),
+      terms_version: termsVersion,
       services,
       opening_hours: openingHours,
     })

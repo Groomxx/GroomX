@@ -39,6 +39,11 @@ export type ShopApplicationInput = {
   }[];
 };
 
+export type ShopApplicationSubmission = ShopApplicationInput & {
+  termsAccepted: true;
+  termsVersion: string;
+};
+
 export type PartnerShop = {
   id: string;
   name: string;
@@ -153,7 +158,7 @@ export function logInPartner(input: {
 
 export function submitShopApplication(
   token: string,
-  input: ShopApplicationInput,
+  input: ShopApplicationSubmission,
 ): Promise<{ shop: PartnerShop }> {
   return request<{ shop: PartnerShop }>("/partner/shops", token, input);
 }

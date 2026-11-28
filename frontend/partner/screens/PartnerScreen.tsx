@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
 import { ShopApplicationForm } from "../components/ShopApplicationForm";
+import { PARTNER_TERMS_VERSION } from "../lib/partner-terms";
 import {
   getMyShops,
   getPartnerBookings,
@@ -71,6 +72,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [shop, setShop] = useState<ShopApplicationInput>(createEmptyShop);
+  const [termsAccepted, setTermsAccepted] = useState(false);
 
   async function loadShops(accessToken: string) {
     const result = await getMyShops(accessToken);
@@ -172,16 +174,25 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
   async function submitApplication() {
     setError("");
     setNotice("");
+    if (!termsAccepted) {
+      setError("Read and accept the Salon Partner Terms & Conditions before submitting.");
+      return;
+    }
     if (!shop.latitude || !shop.longitude) {
       setError("Tap the map to pin your shop location before submitting.");
       return;
     }
     setLoading(true);
     try {
-      const result = await submitShopApplication(token, shop);
+      const result = await submitShopApplication(token, {
+        ...shop,
+        termsAccepted: true,
+        termsVersion: PARTNER_TERMS_VERSION,
+      });
       setShops((current) => [result.shop, ...current]);
       setMode("shops");
       setShop(createEmptyShop());
+      setTermsAccepted(false);
       setNotice("Application sent. Your shop will appear to customers after verification.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not submit the shop application.");
@@ -244,6 +255,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
     setMode("login");
     setNotice("");
     setError("");
+    setTermsAccepted(false);
   }
 
   const inputStyle = [styles.input];
@@ -314,7 +326,9 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
               loading={loading}
               error=""
               notice={notice}
+              termsAccepted={termsAccepted}
               onChange={setShop}
+              onTermsAcceptedChange={setTermsAccepted}
               onSubmit={() => void submitApplication()}
             />
           </View>
@@ -339,6 +353,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
               title="Add another shop"
               onPress={() => {
                 setShop(createEmptyShop());
+                setTermsAccepted(false);
                 setError("");
                 setNotice("");
                 setMode("application");

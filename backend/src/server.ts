@@ -82,7 +82,12 @@ function isLoginBody(value: unknown): value is LoginBody {
 }
 
 function isShopApplicationBody(value: unknown): value is ShopApplicationBody {
-  if (!isRecord(value) || !hasOnlyStringFields(value, [
+  if (
+    !isRecord(value) ||
+    value.termsAccepted !== true ||
+    typeof value.termsVersion !== "string" ||
+    !value.termsVersion.trim() ||
+    !hasOnlyStringFields(value, [
     "name",
     "description",
     "phone",
@@ -97,7 +102,9 @@ function isShopApplicationBody(value: unknown): value is ShopApplicationBody {
     "photoUrl",
     "latitude",
     "longitude",
-  ])) {
+    "termsVersion",
+  ])
+  ) {
     return false;
   }
 

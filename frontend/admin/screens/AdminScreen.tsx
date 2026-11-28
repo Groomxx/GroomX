@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import * as SecureStore from "expo-secure-store";
+import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
 import {
   approveShopApplication,
   getPendingShopApplications,
@@ -41,7 +41,7 @@ export default function AdminScreen({ onBack }: AdminScreenProps) {
 
     async function restoreSession() {
       try {
-        const savedToken = await SecureStore.getItemAsync(sessionKey);
+        const savedToken = await getSession(sessionKey);
         if (!savedToken) {
           return;
         }
@@ -54,7 +54,7 @@ export default function AdminScreen({ onBack }: AdminScreenProps) {
         if (active) {
           setError(reason instanceof Error ? reason.message : "Could not restore the admin session.");
         }
-        await SecureStore.deleteItemAsync(sessionKey);
+        await deleteSession(sessionKey);
       } finally {
         if (active) {
           setRestoring(false);
@@ -74,7 +74,7 @@ export default function AdminScreen({ onBack }: AdminScreenProps) {
     setLoading(true);
     try {
       const session = await logInAdmin({ email: email.trim(), password });
-      await SecureStore.setItemAsync(sessionKey, session.token);
+      await setSession(sessionKey, session.token);
       setToken(session.token);
       setPassword("");
       const result = await getPendingShopApplications(session.token);
@@ -119,7 +119,7 @@ export default function AdminScreen({ onBack }: AdminScreenProps) {
   }
 
   async function signOut() {
-    await SecureStore.deleteItemAsync(sessionKey);
+    await deleteSession(sessionKey);
     setToken("");
     setShops([]);
     setPassword("");

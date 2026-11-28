@@ -6,9 +6,9 @@ import {
   Text,
   TextInput,
   View,
+  Platform,
 } from "react-native";
 import * as Location from "expo-location";
-import MapView, { Marker } from "react-native-maps";
 import {
   type ServiceAudience,
   type ShopApplicationInput,
@@ -45,7 +45,7 @@ export function ShopApplicationForm({
   onChange,
   onSubmit,
 }: ShopApplicationFormProps) {
-  const mapRef = useRef<MapView | null>(null);
+  const mapRef = useRef<{ animateToRegion: (region: unknown, duration: number) => void } | null>(null);
   const [locationError, setLocationError] = useState("");
   const inputStyle = [styles.input];
   const location =
@@ -287,14 +287,36 @@ export function ShopApplicationForm({
         <Text style={styles.addButtonText}>Use phone location</Text>
       </Pressable>
       <View style={styles.mapFrame}>
-        <MapView
-          ref={mapRef}
-          initialRegion={defaultRegion}
-          onPress={(event) => chooseLocation(event.nativeEvent.coordinate)}
-          style={styles.map}
-        >
-          {location ? <Marker coordinate={location} draggable onDragEnd={(event) => chooseLocation(event.nativeEvent.coordinate)} title="Shop location" /> : null}
-        </MapView>
+        {Platform.OS === "web" ? (
+          <View style={styles.mapFallback}>
+            <Text style={styles.hint}>
+              Map picking is available in the mobile app.
+            </Text>
+          </View>
+        ) : (
+          (() => {
+            const nativeMaps = require("react-native-maps");
+            const MapView = nativeMaps.default;
+            const Marker = nativeMaps.Marker;
+            return (
+              <MapView
+                ref={mapRef}
+                initialRegion={defaultRegion}
+                onPress={(event) => chooseLocation(event.nativeEvent.coordinate)}
+                style={styles.map}
+              >
+                {location ? (
+                  <Marker
+                    coordinate={location}
+                    draggable
+                    onDragEnd={(event) => chooseLocation(event.nativeEvent.coordinate)}
+                    title="Shop location"
+                  />
+                ) : null}
+              </MapView>
+            );
+          })()
+        )}
       </View>
       <Text style={styles.hint}>
         {location
@@ -433,6 +455,12 @@ const styles = StyleSheet.create({
     height: 240,
     overflow: "hidden",
     borderRadius: 12,
+  },
+  mapFallback: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
   },
   map: {
     flex: 1,

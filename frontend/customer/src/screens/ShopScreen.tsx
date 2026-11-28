@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { Alert, Image, Linking, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import MapView, { Marker } from "react-native-maps";
+import { Alert, Image, Linking, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { shopPhotos } from "../data/home";
 import { formatRupees, type Service, type ServiceAudience, type Shop } from "../data/shops";
 import { ShopReviewsModal } from "../components/ShopReviewsModal";
@@ -125,22 +124,31 @@ export function ShopScreen({
 
       <Text style={[styles.section, { color: colors.text }]}>Shop location</Text>
       <View style={[styles.mapFrame, { height: mapHeight, backgroundColor: colors.surface }]}>
-        {coordinates ? (
-          <MapView
-            initialRegion={{
-              latitude: coordinates.latitude,
-              longitude: coordinates.longitude,
-              latitudeDelta: 0.012,
-              longitudeDelta: 0.012,
-            }}
-            style={styles.map}
-          >
-            <Marker
-              coordinate={coordinates}
-              title={shop.name}
-              description={address}
-            />
-          </MapView>
+        {coordinates && Platform.OS !== "web" ? (
+          (() => {
+            const nativeMaps = require("react-native-maps");
+            const MapView = nativeMaps.default;
+            const Marker = nativeMaps.Marker;
+            return (
+              <MapView
+                initialRegion={{
+                  latitude: coordinates.latitude,
+                  longitude: coordinates.longitude,
+                  latitudeDelta: 0.012,
+                  longitudeDelta: 0.012,
+                }}
+                style={styles.map}
+              >
+                <Marker coordinate={coordinates} title={shop.name} description={address} />
+              </MapView>
+            );
+          })()
+        ) : coordinates ? (
+          <View style={styles.mapFallback}>
+            <Text style={[styles.mapFallbackText, { color: colors.muted }]}>
+              The interactive map is available in the mobile app. Tap the address above for directions.
+            </Text>
+          </View>
         ) : (
           <View style={styles.mapFallback}>
             <Text style={[styles.mapFallbackText, { color: colors.muted }]}>

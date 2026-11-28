@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import * as SecureStore from "expo-secure-store";
+import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
 import { ShopApplicationForm } from "../components/ShopApplicationForm";
 import {
   getMyShops,
@@ -80,7 +80,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
 
   useEffect(() => {
     let active = true;
-    SecureStore.getItemAsync(sessionKey)
+    getSession(sessionKey)
       .then(async (savedToken) => {
         if (!savedToken) {
           return;
@@ -142,7 +142,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
   }, [bookingShopId, mode, token]);
 
   async function saveToken(accessToken: string) {
-    await SecureStore.setItemAsync(sessionKey, accessToken);
+    await setSession(sessionKey, accessToken);
     setToken(accessToken);
     try {
       await loadShops(accessToken);
@@ -238,7 +238,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
   }
 
   async function signOut() {
-    await SecureStore.deleteItemAsync(sessionKey);
+    await deleteSession(sessionKey);
     setToken("");
     setShops([]);
     setMode("login");

@@ -127,7 +127,7 @@ begin
     p_payment_method,
     case when p_payment_method = 'pay_at_shop' then 'unpaid' else 'pending' end,
     case when p_payment_method = 'pay_at_shop' then 'confirmed' else 'pending_payment' end,
-    case when p_payment_method = 'pay_at_shop' then null else now() + interval '15 minutes' end
+    case when p_payment_method = 'pay_at_shop' then null else now() + interval '20 minutes' end
   )
   returning * into v_booking;
 

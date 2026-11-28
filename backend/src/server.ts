@@ -10,7 +10,9 @@ import {
   listCustomerBookings,
   listPartnerBookings,
   markPartnerBookingPaid,
+  processExpiredBookingApprovals,
   processRazorpayWebhook,
+  respondToPartnerBooking,
   updatePartnerBooking,
 } from "./bookings.ts";
 import { findAdmin, findCustomer, findPartner, type LoginBody } from "./login.ts";
@@ -384,7 +386,11 @@ async function handlePartnerBookings(
   }
   try {
     if ("status" in body) {
-      await updatePartnerBooking(session.userId, bookingId, body.status);
+      if (body.status === "approved" || body.status === "declined") {
+        await respondToPartnerBooking(session.userId, bookingId, body.status);
+      } else {
+        await updatePartnerBooking(session.userId, bookingId, body.status);
+      }
     } else {
       await markPartnerBookingPaid(session.userId, bookingId);
     }
@@ -592,3 +598,13 @@ const server = createServer((req, res) => {
 server.listen(port, "0.0.0.0", () => {
   console.log(`GroomX backend listening on port ${port}.`);
 });
+
+void processExpiredBookingApprovals().catch((error: unknown) => {
+  console.error("Could not process expired booking approvals:", error);
+});
+const approvalExpiryTimer = setInterval(() => {
+  void processExpiredBookingApprovals().catch((error: unknown) => {
+    console.error("Could not process expired booking approvals:", error);
+  });
+}, 10_000);
+approvalExpiryTimer.unref();

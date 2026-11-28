@@ -72,12 +72,26 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
             {booking.services.map((service) => service.name).join(" + ")} · {formatRupees(booking.totalPrice)}
           </Text>
           <Text style={[styles.bookingStatus, { color: colors.accent }]}>
-            {booking.status === "payment_conflict"
-              ? "Payment requires support"
-              : booking.status.replace("_", " ")} · {booking.paymentStatus === "refund_required"
-              ? "refund requires support"
-              : booking.paymentStatus.replace("_", " ")}
+            {booking.status === "pending_approval"
+              ? "waiting for shop approval"
+              : booking.status === "payment_conflict"
+                ? "payment requires support"
+                : booking.status.replace("_", " ")}
           </Text>
+          {booking.platformFeePaise > 0 ? (
+            <Text style={[styles.line, { color: colors.muted }]}>
+              Platform fee {formatRupees(booking.platformFeePaise / 100)} · {booking.platformFeeStatus.replace("_", " ")}
+              {booking.paymentStatus === "unpaid"
+                ? ` · ${formatRupees(booking.totalPrice - booking.platformFeePaise / 100)} due at shop`
+                : ""}
+            </Text>
+          ) : (
+            <Text style={[styles.line, { color: colors.muted }]}>
+              {booking.paymentStatus === "refund_required"
+                ? "refund requires support"
+                : booking.paymentStatus.replace("_", " ")}
+            </Text>
+          )}
           {booking.paymentUrl && booking.status === "pending_payment" ? (
             <Pressable onPress={() => void Linking.openURL(booking.paymentUrl!).catch(() => setError("Could not open the payment link."))}>
               <Text style={[styles.paymentLink, { color: colors.accent }]}>Continue payment</Text>

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Linking,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -14,7 +15,6 @@ import {
   createCustomerBooking,
   getAvailability,
   getCustomerBookings,
-  type BookingPaymentMethod,
   type CustomerBooking,
   type TimeSlot,
 } from "../data/slots";
@@ -33,6 +33,37 @@ type SlotsScreenProps = {
 
 const dates = bookingDateChoices();
 
+function bookingStatusNotice(booking: CustomerBooking): string {
+  if (booking.status === "confirmed") {
+    return "The shop approved your chair. Your 70% balance is payable at the shop.";
+  }
+  if (booking.status === "pending_approval") {
+    return "Your platform fee is paid. Waiting for the shop to check chair availability.";
+  }
+  if (booking.status === "pending_payment") {
+    return "Pay the 30% platform fee to send your request to the shop.";
+  }
+  if (booking.platformFeeStatus === "refunded") {
+    return "The shop could not confirm availability. Your platform fee has been refunded.";
+  }
+  if (booking.platformFeeStatus === "refund_initiated") {
+    return "The shop could not confirm availability. Your platform-fee refund has been started.";
+  }
+  if (booking.platformFeeStatus === "refund_required") {
+    return "The shop could not confirm availability. Your fee refund needs support.";
+  }
+  if (booking.platformFeeStatus === "refund_failed") {
+    return "The platform-fee refund could not be processed. Contact support.";
+  }
+  if (booking.status === "expired") {
+    return "The payment or shop-approval window expired. Please choose another time.";
+  }
+  if (booking.status === "payment_conflict") {
+    return "We could not verify the payment. Contact support before trying again.";
+  }
+  return "This booking was cancelled.";
+}
+
 export function SlotsScreen({
   shop,
   services,
@@ -43,16 +74,23 @@ export function SlotsScreen({
 }: SlotsScreenProps) {
   const { colors } = useTheme();
   const [selectedDate, setSelectedDate] = useState(dates[0]?.value ?? "");
-  const [paymentMethod, setPaymentMethod] = useState<BookingPaymentMethod>("pay_at_shop");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [availability, setAvailability] = useState<Awaited<ReturnType<typeof getAvailability>> | null>(null);
   const [booking, setBooking] = useState<CustomerBooking | null>(null);
+  const [clockNow, setClockNow] = useState(0);
   const serviceIdsKey = useMemo(() => services.map((service) => service.id).join(","), [services]);
   const totalPrice = availability?.totalPrice ?? services.reduce((total, service) => total + service.price, 0);
   const totalMinutes = availability?.totalMinutes ?? services.reduce((total, service) => total + service.minutes, 0);
+  const platformFeePaise = booking?.platformFeePaise ?? totalPrice * 30;
+  const balanceDue = totalPrice - platformFeePaise / 100;
+  const approvalSecondsLeft = booking?.approvalExpiresAt && clockNow > 0
+    ? Math.max(0, Math.ceil((new Date(booking.approvalExpiresAt).getTime() - clockNow) / 1000))
+    : null;
+  const bookingId = booking?.id;
+  const bookingStatus = booking?.status;
   const { width } = useWindowDimensions();
   const inner = contentWidth(width);
   const columns = inner < 330 ? 2 : inner >= 460 ? 4 : 3;
@@ -81,6 +119,50 @@ export function SlotsScreen({
     };
   }, [shop.id, selectedDate, serviceIdsKey]);
 
+  useEffect(() => {
+    if (!bookingId || (bookingStatus !== "pending_payment" && bookingStatus !== "pending_approval")) {
+      return;
+    }
+    let active = true;
+    let checking = false;
+    const refresh = async () => {
+      if (checking) {
+        return;
+      }
+      checking = true;
+      try {
+        const customerBookings = await getCustomerBookings(customerToken);
+        const latest = customerBookings.find((item) => item.id === bookingId);
+        if (active && latest) {
+          setBooking(latest);
+          setNotice(bookingStatusNotice(latest));
+          setError("");
+        }
+      } catch (reason) {
+        if (active) {
+          setError(reason instanceof Error ? reason.message : "Could not check the booking status.");
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    const timer = setInterval(() => void refresh(), 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [bookingId, bookingStatus, customerToken]);
+
+  useEffect(() => {
+    if (!booking?.approvalExpiresAt) {
+      return;
+    }
+    const updateClock = () => setClockNow(Date.now());
+    updateClock();
+    const timer = setInterval(updateClock, 1000);
+    return () => clearInterval(timer);
+  }, [booking?.approvalExpiresAt]);
+
   async function submitBooking() {
     if (!heldSlot) {
       setError("Choose an available appointment time.");
@@ -94,15 +176,15 @@ export function SlotsScreen({
         shopId: shop.id,
         startsAt: heldSlot.startsAt,
         serviceIds: serviceIdsKey.split(",").filter(Boolean),
-        paymentMethod,
+        paymentMethod: "pay_at_shop",
       });
       setBooking(created);
       if (created.paymentUrl) {
         try {
           await Linking.openURL(created.paymentUrl);
-          setNotice("Complete payment in the Razorpay page. Your appointment confirms after payment is verified.");
+          setNotice("Pay the 30% platform fee. The shop will then have up to 3 minutes to approve chair availability.");
         } catch {
-          setNotice("The booking is waiting for payment. Use the payment link below to continue.");
+          setNotice("The request is waiting for payment. Use the payment link below to continue.");
         }
       }
     } catch (reason) {
@@ -125,15 +207,7 @@ export function SlotsScreen({
         setError("The booking could not be found. Try again shortly.");
       } else {
         setBooking(latest);
-        setNotice(
-          latest.status === "confirmed"
-            ? "Payment received and appointment confirmed."
-            : latest.status === "payment_conflict"
-              ? "Payment was received after the slot expired. Contact support for a refund."
-              : latest.status === "expired"
-                ? "The payment window expired. Please choose another time."
-                : "Payment has not been confirmed yet.",
-        );
+        setNotice(bookingStatusNotice(latest));
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not refresh payment status.");
@@ -154,12 +228,19 @@ export function SlotsScreen({
       </Text>
 
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Select a date</Text>
-      <View style={styles.dateGrid}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.dateRow}
+      >
         {dates.map((date) => {
           const selected = selectedDate === date.value;
           return (
             <Pressable
               key={date.value}
+              accessibilityRole="button"
+              accessibilityLabel={`${date.weekday}, ${date.day} ${date.month}`}
+              accessibilityState={{ selected }}
               onPress={() => {
                 if (!selected) {
                   setLoading(true);
@@ -178,13 +259,19 @@ export function SlotsScreen({
                 },
               ]}
             >
-              <Text style={{ color: selected ? colors.accentText : colors.text, fontWeight: "700" }}>
-                {date.label}
+              <Text style={[styles.dateWeekday, { color: selected ? colors.accentText : colors.muted }]}>
+                {date.weekday}
+              </Text>
+              <Text style={[styles.dateDay, { color: selected ? colors.accentText : colors.text }]}>
+                {date.day}
+              </Text>
+              <Text style={[styles.dateMonth, { color: selected ? colors.accentText : colors.muted }]}>
+                {date.month}
               </Text>
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
 
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Available times</Text>
       {loading ? <ActivityIndicator color={colors.accent} /> : null}
@@ -225,28 +312,20 @@ export function SlotsScreen({
       </View>
 
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Payment</Text>
-      <View style={styles.paymentOptions}>
-        {([
-          ["pay_at_shop", "Pay at shop"],
-          ["razorpay", "Pay online"],
-        ] as const).map(([method, label]) => {
-          const selected = paymentMethod === method;
-          return (
-            <Pressable
-              key={method}
-              onPress={() => setPaymentMethod(method)}
-              style={[
-                styles.paymentOption,
-                { backgroundColor: selected ? colors.accent : colors.card, borderColor: selected ? colors.accent : colors.line },
-              ]}
-            >
-              <Text style={{ color: selected ? colors.accentText : colors.text, fontWeight: "700" }}>{label}</Text>
-            </Pressable>
-          );
-        })}
+      <View style={[styles.paymentSummary, { backgroundColor: colors.card, borderColor: colors.line }]}>
+        <View style={styles.paymentLine}>
+          <Text style={[styles.paymentLabel, { color: colors.text }]}>Pay now · 30% platform fee</Text>
+          <Text style={[styles.paymentAmount, { color: colors.text }]}>
+            {formatRupees(platformFeePaise / 100)}
+          </Text>
+        </View>
+        <View style={styles.paymentLine}>
+          <Text style={[styles.paymentLabel, { color: colors.muted }]}>Remaining balance · pay at shop</Text>
+          <Text style={[styles.paymentAmount, { color: colors.muted }]}>{formatRupees(balanceDue)}</Text>
+        </View>
       </View>
       <Text style={[styles.note, { color: colors.muted }]}>
-        Pay at shop bookings confirm immediately if a chair is available. Online bookings confirm after Razorpay verifies payment.
+        Pay the platform fee securely first. The shop then has 3 minutes to approve chair availability. If it declines or does not respond, the fee refund is started automatically.
       </Text>
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -256,11 +335,21 @@ export function SlotsScreen({
           <Text style={[styles.confirmedTitle, { color: colors.accent }]}>
             {booking.status === "confirmed"
               ? "Appointment confirmed"
-              : booking.status === "payment_conflict"
-                ? "Payment needs support"
-                : booking.status === "expired"
-                  ? "Payment window expired"
-                  : "Booking awaiting payment"}
+              : booking.status === "pending_approval"
+                ? "Checking chair availability"
+                : booking.status === "pending_payment"
+                  ? "Waiting for platform-fee payment"
+                  : booking.platformFeeStatus === "refund_required" || booking.platformFeeStatus === "refund_failed"
+                    ? "Fee refund needs support"
+                    : booking.platformFeeStatus === "refund_initiated"
+                      ? "Fee refund started"
+                      : booking.platformFeeStatus === "refunded"
+                        ? "Platform fee refunded"
+                        : booking.status === "payment_conflict"
+                          ? "Payment needs support"
+                          : booking.status === "expired"
+                            ? "Booking request expired"
+                            : "Booking cancelled"}
           </Text>
           <Text style={[styles.note, { color: colors.text }]}>
             {shop.name} · {heldSlot?.label ?? new Intl.DateTimeFormat("en-IN", {
@@ -270,6 +359,17 @@ export function SlotsScreen({
             }).format(new Date(booking.startsAt))}
             {" · "}{formatRupees(booking.totalPrice)}
           </Text>
+          {booking.status === "pending_approval" ? (
+            <View style={styles.waitingRow}>
+              <ActivityIndicator color={colors.accent} />
+              <Text style={[styles.note, styles.waitingText, { color: colors.muted }]}>
+                {approvalSecondsLeft === null
+                  ? "Waiting for the shop to approve your chair."
+                  : `Waiting for the shop · ${Math.floor(approvalSecondsLeft / 60)}:${String(approvalSecondsLeft % 60).padStart(2, "0")} left`}
+              </Text>
+            </View>
+          ) : null}
+          <Text style={[styles.note, { color: colors.muted }]}>{bookingStatusNotice(booking)}</Text>
           {booking.paymentUrl ? (
             <Pressable
               onPress={() => void Linking.openURL(booking.paymentUrl!).catch(() => setError("Could not open the payment link."))}
@@ -278,14 +378,14 @@ export function SlotsScreen({
               <Text style={[styles.confirmButtonText, { color: colors.accentText }]}>Open payment page</Text>
             </Pressable>
           ) : null}
-          {booking.paymentMethod === "razorpay" && booking.status === "pending_payment" ? (
+          {booking.status === "pending_payment" || booking.status === "pending_approval" ? (
             <Pressable
               disabled={saving}
               onPress={() => void refreshPaymentStatus()}
               style={[styles.confirmButton, { borderColor: colors.accent, borderWidth: 1 }]}
             >
               <Text style={[styles.confirmButtonText, { color: colors.accent }]}>
-                {saving ? "Checking..." : "Check payment status"}
+                {saving ? "Checking..." : "Check booking status"}
               </Text>
             </Pressable>
           ) : null}
@@ -302,7 +402,7 @@ export function SlotsScreen({
           ]}
         >
           <Text style={[styles.confirmButtonText, { color: colors.accentText }]}>
-            {saving ? "Booking..." : paymentMethod === "pay_at_shop" ? "Confirm booking" : "Continue to payment"}
+            {saving ? "Preparing payment..." : "Pay 30% platform fee"}
           </Text>
         </Pressable>
       ) : null}
@@ -330,16 +430,33 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "700",
   },
-  dateGrid: {
+  dateRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
+    gap: 10,
+    paddingVertical: 2,
   },
   dateButton: {
+    width: 64,
+    minHeight: 82,
     borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 2,
+  },
+  dateWeekday: {
+    fontSize: 12,
+    fontWeight: "600",
+    textTransform: "uppercase",
+  },
+  dateDay: {
+    fontSize: 22,
+    fontWeight: "800",
+    lineHeight: 26,
+  },
+  dateMonth: {
+    fontSize: 12,
+    fontWeight: "600",
   },
   grid: {
     flexDirection: "row",
@@ -360,9 +477,34 @@ const styles = StyleSheet.create({
   slotState: {
     fontSize: 12,
   },
-  paymentOptions: {
+  paymentSummary: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    gap: 12,
+  },
+  paymentLine: {
     flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  paymentLabel: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  paymentAmount: {
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  waitingRow: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
+  },
+  waitingText: {
+    flex: 1,
   },
   paymentOption: {
     flex: 1,

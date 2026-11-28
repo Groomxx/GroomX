@@ -4,6 +4,7 @@ import { supabase } from "./supabase.ts";
 export type BookingPaymentMethod = "pay_at_shop" | "razorpay";
 export type BookingStatus =
   | "pending_payment"
+  | "pending_approval"
   | "confirmed"
   | "cancelled"
   | "completed"
@@ -57,6 +58,9 @@ type BookingDetails = {
   totalPrice: number;
   paymentMethod: BookingPaymentMethod;
   paymentStatus: string;
+  platformFeePaise: number;
+  platformFeeStatus: string;
+  approvalExpiresAt: string | null;
   status: BookingStatus;
   paymentUrl: string | null;
   customerName?: string;
@@ -77,7 +81,8 @@ export class BookingError extends Error {
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const slotStepMinutes = 15;
-const paymentHoldSeconds = 15 * 60;
+const paymentHoldSeconds = 20 * 60;
+const approvalWaitSeconds = 3 * 60;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -217,7 +222,7 @@ export async function getAvailability(
     .from("bookings")
     .select("starts_at, ends_at, booking_status, expires_at")
     .eq("shop_id", shopId)
-    .in("booking_status", ["confirmed", "pending_payment"])
+    .in("booking_status", ["confirmed", "pending_payment", "pending_approval"])
     .lt("starts_at", endsAtDay)
     .gt("ends_at", startsAtDay);
 
@@ -263,7 +268,7 @@ function paymentConfiguration(): { keyId: string; keySecret: string; webhookSecr
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
   const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
   if (!keyId || !keySecret || !webhookSecret) {
-    throw new BookingError("Online payments are not configured yet. Choose pay at the shop.", 503);
+    throw new BookingError("Online payments are not configured yet. Contact support before booking.", 503);
   }
   return { keyId, keySecret, webhookSecret };
 }
@@ -271,8 +276,9 @@ function paymentConfiguration(): { keyId: string; keySecret: string; webhookSecr
 async function createRazorpayLink(input: {
   bookingId: string;
   paymentExpiresAt: string;
-  amount: number;
+  amountPaise: number;
   description: string;
+  notes: Record<string, string>;
   customer: { name: string; email: string; phone: string };
 }): Promise<{ id: string; shortUrl: string }> {
   const { keyId, keySecret } = paymentConfiguration();
@@ -285,7 +291,7 @@ async function createRazorpayLink(input: {
     },
     signal: AbortSignal.timeout(10000),
     body: JSON.stringify({
-      amount: input.amount * 100,
+      amount: input.amountPaise,
       currency: "INR",
       accept_partial: false,
       expire_by: Math.floor(new Date(input.paymentExpiresAt).getTime() / 1000),
@@ -296,6 +302,7 @@ async function createRazorpayLink(input: {
         contact: input.customer.phone,
         email: input.customer.email,
       },
+      notes: input.notes,
       notify: { sms: false, email: false },
       reminder_enable: false,
     }),
@@ -311,6 +318,73 @@ async function createRazorpayLink(input: {
     throw new BookingError(message, 502);
   }
   return { id: payload.id, shortUrl: payload.short_url };
+}
+
+async function refundPlatformFee(input: {
+  bookingId: string;
+  paymentId: string;
+  amountPaise: number;
+}): Promise<void> {
+  const { keyId, keySecret } = paymentConfiguration();
+  const response = await fetch(
+    `https://api.razorpay.com/v1/payments/${encodeURIComponent(input.paymentId)}/refund`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
+        "content-type": "application/json",
+        "X-Refund-Idempotency": input.bookingId,
+      },
+      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({
+        amount: input.amountPaise,
+        speed: "normal",
+        notes: { booking_id: input.bookingId },
+      }),
+    },
+  );
+  const payload: unknown = await response.json();
+  if (!response.ok || !isRecord(payload) || typeof payload.id !== "string") {
+    const message =
+      isRecord(payload) &&
+      isRecord(payload.error) &&
+      typeof payload.error.description === "string"
+        ? payload.error.description
+        : "Razorpay could not start the platform-fee refund.";
+    throw new BookingError(message, 502);
+  }
+
+  const feeStatus =
+    payload.status === "processed"
+      ? "refunded"
+      : payload.status === "failed"
+        ? "refund_failed"
+        : "refund_initiated";
+  const { data, error } = await supabase
+    .from("bookings")
+    .update({
+      platform_fee_status: feeStatus,
+      razorpay_refund_id: payload.id,
+    })
+    .eq("id", input.bookingId)
+    .eq("razorpay_payment_id", input.paymentId)
+    .eq("platform_fee_status", "refund_required")
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    console.error(`Platform-fee refund status update failed: ${error.code ?? ""} ${error.message}`);
+    throw new BookingError("The refund was started but its status could not be saved. Contact support.", 500);
+  }
+  if (!data) {
+    const current = await supabase
+      .from("bookings")
+      .select("platform_fee_status")
+      .eq("id", input.bookingId)
+      .maybeSingle();
+    if (current.error || !current.data || !["refund_initiated", "refund_failed", "refunded"].includes(current.data.platform_fee_status)) {
+      throw new BookingError("The refund could not be confirmed. Contact support.", 500);
+    }
+  }
 }
 
 export async function createBooking(
@@ -337,8 +411,8 @@ export async function createBooking(
     throw new BookingError("Sign in with a customer account to book.", 401);
   }
 
-  if (input.paymentMethod !== "pay_at_shop" && input.paymentMethod !== "razorpay") {
-    throw new BookingError("Choose a valid payment method.");
+  if (input.paymentMethod !== "pay_at_shop") {
+    throw new BookingError("The remaining balance is currently payable at the shop.");
   }
   const start = new Date(input.startsAt);
   if (!Number.isFinite(start.getTime())) {
@@ -353,11 +427,13 @@ export async function createBooking(
     throw new BookingError("That time is no longer available. Choose another appointment time.", 409);
   }
 
-  if (input.paymentMethod === "razorpay") {
-    paymentConfiguration();
-    if (availability.totalPrice < 1) {
-      throw new BookingError("Online payment requires a service total greater than zero.");
-    }
+  paymentConfiguration();
+  if (availability.totalPrice < 1) {
+    throw new BookingError("The service total must be greater than zero to collect the platform fee.");
+  }
+  const platformFeePaise = availability.totalPrice * 30;
+  if (platformFeePaise < 100) {
+    throw new BookingError("The 30% platform fee must be at least ₹1 to process payment.");
   }
 
   const customerName = [
@@ -381,7 +457,8 @@ export async function createBooking(
     p_ends_at: slot.endsAt,
     p_services: availability.services,
     p_total_price: availability.totalPrice,
-    p_payment_method: input.paymentMethod,
+    p_platform_fee_paise: platformFeePaise,
+    p_payment_method: "pay_at_shop",
   });
   if (error) {
     if (error.message.includes("SLOT_UNAVAILABLE")) {
@@ -407,32 +484,48 @@ export async function createBooking(
     endsAt: slot.endsAt,
     services: availability.services,
     totalPrice: availability.totalPrice,
-    paymentMethod: input.paymentMethod,
-    paymentStatus: input.paymentMethod === "pay_at_shop" ? "unpaid" : "pending",
-    status: input.paymentMethod === "pay_at_shop" ? "confirmed" : "pending_payment",
+    paymentMethod: "pay_at_shop",
+    paymentStatus: "unpaid",
+    platformFeePaise,
+    platformFeeStatus: "pending",
+    approvalExpiresAt: null,
+    status: "pending_payment",
     paymentUrl: null,
   };
-  if (input.paymentMethod === "pay_at_shop") {
-    return booking;
-  }
-
-  const paymentExpiresAt =
-    typeof reservation.payment_expires_at === "string"
-      ? reservation.payment_expires_at
-      : new Date(Date.now() + paymentHoldSeconds * 1000).toISOString();
+  const paymentExpiresAt = new Date(Date.now() + paymentHoldSeconds * 1000).toISOString();
   let link: { id: string; shortUrl: string };
   try {
+    const extendedHold = await supabase
+      .from("bookings")
+      .update({ expires_at: paymentExpiresAt })
+      .eq("id", booking.id)
+      .eq("booking_status", "pending_payment")
+      .select("id")
+      .maybeSingle();
+    if (extendedHold.error || !extendedHold.data) {
+      console.error("Could not extend booking payment hold:", extendedHold.error?.message ?? "Booking is no longer pending payment.");
+      throw new BookingError("Could not prepare the payment window. Please try again.", 500);
+    }
+
     link = await createRazorpayLink({
       bookingId: booking.id,
       paymentExpiresAt,
-      amount: booking.totalPrice,
-      description: `${shop.name} appointment`,
+      amountPaise: platformFeePaise,
+      description: `${shop.name.slice(0, 40)} | ${availability.services.map((service) => service.name).join(", ").slice(0, 90)} | ${date} ${slot.label} | Fee ₹${(platformFeePaise / 100).toFixed(2)} (30% of ₹${availability.totalPrice}); ₹${(availability.totalPrice - platformFeePaise / 100).toFixed(2)} due at shop`,
+      notes: {
+        services: availability.services.map((service) => service.name).join(", ").slice(0, 255),
+        appointment_date: date,
+        appointment_time: slot.label,
+        service_total_inr: String(availability.totalPrice),
+        platform_fee_percent: "30",
+        balance_due_inr: String(availability.totalPrice - platformFeePaise / 100),
+      },
       customer: { name: customerName, email: customerEmail, phone: customerPhone },
     });
   } catch (error) {
     const released = await supabase
       .from("bookings")
-      .update({ booking_status: "cancelled", payment_status: "failed" })
+      .update({ booking_status: "cancelled", platform_fee_status: "failed" })
       .eq("id", booking.id)
       .eq("booking_status", "pending_payment");
     if (released.error) {
@@ -482,7 +575,30 @@ export async function processRazorpayWebhook(rawBody: Buffer, signature: string)
   } catch {
     throw new BookingError("Razorpay webhook payload is invalid.");
   }
-  if (!isRecord(event) || event.event !== "payment_link.paid" || !isRecord(event.payload)) {
+  if (!isRecord(event) || !isRecord(event.payload)) {
+    return;
+  }
+  if (event.event === "refund.processed" || event.event === "refund.failed") {
+    const refund = isRecord(event.payload.refund) && isRecord(event.payload.refund.entity)
+      ? event.payload.refund.entity
+      : null;
+    const paymentId = cleanString(refund?.payment_id);
+    const refundId = cleanString(refund?.id);
+    if (!paymentId || !refundId) {
+      throw new BookingError("Razorpay refund notification is missing its payment details.");
+    }
+    const { error } = await supabase.rpc("complete_groomx_platform_fee_refund", {
+      p_payment_id: paymentId,
+      p_refund_id: refundId,
+      p_succeeded: event.event === "refund.processed",
+    });
+    if (error) {
+      console.error(`Platform-fee refund notification failed: ${error.code ?? ""} ${error.message}`);
+      throw new BookingError("Could not update the platform-fee refund status.", 500);
+    }
+    return;
+  }
+  if (event.event !== "payment_link.paid") {
     return;
   }
   const paymentLink = event.payload.payment_link;
@@ -498,7 +614,7 @@ export async function processRazorpayWebhook(rawBody: Buffer, signature: string)
 
   const { data: booking, error } = await supabase
     .from("bookings")
-    .select("id, booking_status, payment_status, total_price, razorpay_payment_link_id")
+    .select("id, booking_status, payment_method, payment_status, total_price, platform_fee_paise, platform_fee_status, razorpay_payment_link_id")
     .eq("id", bookingId)
     .maybeSingle();
   if (error) {
@@ -515,14 +631,22 @@ export async function processRazorpayWebhook(rawBody: Buffer, signature: string)
   const payment = isRecord(event.payload.payment) && isRecord(event.payload.payment.entity)
     ? event.payload.payment.entity
     : null;
+  const paymentId = cleanString(payment?.id);
+  const isPlatformFeeBooking =
+    booking.payment_method === "pay_at_shop" && booking.platform_fee_paise > 0;
+  const expectedAmountPaise =
+    isPlatformFeeBooking
+      ? booking.platform_fee_paise
+      : booking.total_price * 100;
   const paymentMatchesBooking =
     entity.status === "paid" &&
     entity.currency === "INR" &&
-    Number(entity.amount) === booking.total_price * 100 &&
-    Number(entity.amount_paid) === booking.total_price * 100 &&
+    Number(entity.amount) === expectedAmountPaise &&
+    Number(entity.amount_paid) === expectedAmountPaise &&
     payment?.status === "captured" &&
     payment.currency === "INR" &&
-    Number(payment.amount) === booking.total_price * 100;
+    Number(payment.amount) === expectedAmountPaise &&
+    paymentId.length > 0;
   const paymentCreatedAt = Number(payment?.created_at);
   const paymentDate = new Date(paymentCreatedAt * 1000);
   const paidAt =
@@ -536,6 +660,7 @@ export async function processRazorpayWebhook(rawBody: Buffer, signature: string)
     {
       p_booking_id: bookingId,
       p_payment_link_id: linkId,
+      p_payment_id: paymentId || null,
       p_paid_at: paidAt,
       p_payment_matches: paymentMatchesBooking,
     },
@@ -546,37 +671,105 @@ export async function processRazorpayWebhook(rawBody: Buffer, signature: string)
   }
   if (result === "refund_required") {
     console.error(`Razorpay payment for booking ${bookingId} requires a refund review.`);
+    const capturedAmount = Number(payment?.amount);
+    if (
+      isPlatformFeeBooking &&
+      paymentId &&
+      payment?.status === "captured" &&
+      Number.isInteger(capturedAmount) &&
+      capturedAmount > 0
+    ) {
+      await refundPlatformFee({ bookingId, paymentId, amountPaise: capturedAmount });
+    }
     return;
   }
-  if (result !== "confirmed") {
+  if (result !== "confirmed" && result !== "approval_pending") {
     throw new BookingError("Could not confirm the paid booking.", 500);
   }
 }
 
 async function expirePendingBookings(shopId?: string, customerId?: string): Promise<void> {
-  let query = supabase
+  const now = new Date().toISOString();
+  for (const feeStatus of ["pending", "not_required"]) {
+    let query = supabase
+      .from("bookings")
+      .update({
+        booking_status: "expired",
+        payment_status: "failed",
+        ...(feeStatus === "pending" ? { platform_fee_status: "failed" } : {}),
+      })
+      .eq("booking_status", "pending_payment")
+      .eq("platform_fee_status", feeStatus)
+      .lte("expires_at", now);
+    if (shopId) {
+      query = query.eq("shop_id", shopId);
+    }
+    if (customerId) {
+      query = query.eq("customer_id", customerId);
+    }
+    const { error } = await query;
+    if (error) {
+      console.error(`Expired booking cleanup failed: ${error.code ?? ""} ${error.message}`);
+      throw new BookingError("Could not refresh expired bookings.", 500);
+    }
+  }
+
+  let expiredApprovals = supabase
     .from("bookings")
-    .update({ booking_status: "expired", payment_status: "failed" })
-    .eq("booking_status", "pending_payment")
-    .lte("expires_at", new Date().toISOString());
+    .update({ booking_status: "expired", platform_fee_status: "refund_required" })
+    .eq("booking_status", "pending_approval")
+    .eq("platform_fee_status", "paid")
+    .lte("expires_at", now);
   if (shopId) {
-    query = query.eq("shop_id", shopId);
+    expiredApprovals = expiredApprovals.eq("shop_id", shopId);
   }
   if (customerId) {
-    query = query.eq("customer_id", customerId);
+    expiredApprovals = expiredApprovals.eq("customer_id", customerId);
   }
-  const { error } = await query;
-  if (error) {
-    console.error(`Expired booking cleanup failed: ${error.code ?? ""} ${error.message}`);
-    throw new BookingError("Could not refresh expired bookings.", 500);
+  const { error: expirationError } = await expiredApprovals;
+  if (expirationError) {
+    console.error(`Expired approval cleanup failed: ${expirationError.code ?? ""} ${expirationError.message}`);
+    throw new BookingError("Could not refresh expired booking approvals.", 500);
   }
+
+  let refunds = supabase
+    .from("bookings")
+    .select("id, razorpay_payment_id, platform_fee_paise")
+    .eq("platform_fee_status", "refund_required")
+    .gt("platform_fee_paise", 0)
+    .not("razorpay_payment_id", "is", null);
+  if (shopId) {
+    refunds = refunds.eq("shop_id", shopId);
+  }
+  if (customerId) {
+    refunds = refunds.eq("customer_id", customerId);
+  }
+  const { data: refundRows, error: refundLookupError } = await refunds;
+  if (refundLookupError) {
+    console.error(`Pending platform-fee refund lookup failed: ${refundLookupError.code ?? ""} ${refundLookupError.message}`);
+    throw new BookingError("Could not check the platform-fee refund.", 500);
+  }
+  for (const booking of refundRows ?? []) {
+    if (!booking.razorpay_payment_id) {
+      throw new BookingError("A platform-fee refund is missing its payment reference. Contact support.", 500);
+    }
+    await refundPlatformFee({
+      bookingId: booking.id,
+      paymentId: booking.razorpay_payment_id,
+      amountPaise: booking.platform_fee_paise,
+    });
+  }
+}
+
+export async function processExpiredBookingApprovals(): Promise<void> {
+  await expirePendingBookings();
 }
 
 export async function listCustomerBookings(customerId: string): Promise<BookingDetails[]> {
   await expirePendingBookings(undefined, customerId);
   const { data, error } = await supabase
     .from("bookings")
-    .select("id, shop_id, starts_at, ends_at, services, total_price, payment_method, payment_status, booking_status, payment_url")
+    .select("id, shop_id, starts_at, ends_at, services, total_price, payment_method, payment_status, platform_fee_paise, platform_fee_status, booking_status, expires_at, payment_url")
     .eq("customer_id", customerId)
     .order("starts_at", { ascending: false });
   if (error) {
@@ -607,6 +800,9 @@ export async function listCustomerBookings(customerId: string): Promise<BookingD
     totalPrice: booking.total_price,
     paymentMethod: booking.payment_method as BookingPaymentMethod,
     paymentStatus: booking.payment_status,
+    platformFeePaise: booking.platform_fee_paise,
+    platformFeeStatus: booking.platform_fee_status,
+    approvalExpiresAt: booking.booking_status === "pending_approval" ? booking.expires_at : null,
     status: booking.booking_status as BookingStatus,
     paymentUrl: booking.payment_url,
   }));
@@ -630,7 +826,7 @@ export async function listPartnerBookings(ownerId: string, shopId: string): Prom
   }
   const { data, error } = await supabase
     .from("bookings")
-    .select("id, shop_id, customer_name, customer_phone, starts_at, ends_at, services, total_price, payment_method, payment_status, booking_status")
+    .select("id, shop_id, customer_name, customer_phone, starts_at, ends_at, services, total_price, payment_method, payment_status, platform_fee_paise, platform_fee_status, booking_status, expires_at")
     .eq("shop_id", shopId)
     .order("starts_at", { ascending: true });
   if (error) {
@@ -647,11 +843,55 @@ export async function listPartnerBookings(ownerId: string, shopId: string): Prom
     totalPrice: booking.total_price,
     paymentMethod: booking.payment_method as BookingPaymentMethod,
     paymentStatus: booking.payment_status,
+    platformFeePaise: booking.platform_fee_paise,
+    platformFeeStatus: booking.platform_fee_status,
+    approvalExpiresAt: booking.booking_status === "pending_approval" ? booking.expires_at : null,
     status: booking.booking_status as BookingStatus,
     paymentUrl: null,
     customerName: booking.customer_name,
     customerPhone: booking.customer_phone,
   }));
+}
+
+export async function respondToPartnerBooking(
+  ownerId: string,
+  bookingId: string,
+  response: "approved" | "declined",
+): Promise<void> {
+  const { data, error } = await supabase.rpc("respond_groomx_booking_approval", {
+    p_booking_id: bookingId,
+    p_owner_id: ownerId,
+    p_approve: response === "approved",
+  });
+  if (error) {
+    if (error.message.includes("BOOKING_NOT_FOUND")) {
+      throw new BookingError("This booking was not found for your shop.", 404);
+    }
+    if (error.message.includes("BOOKING_NOT_PENDING")) {
+      throw new BookingError("This approval request is no longer active.", 409);
+    }
+    console.error(`Partner approval response failed: ${error.code ?? ""} ${error.message}`);
+    throw new BookingError("Could not update this approval request.", 500);
+  }
+  const result = Array.isArray(data) ? data[0] : data;
+  if (
+    !isRecord(result) ||
+    (result.result !== "approved" && result.result !== "declined" && result.result !== "expired")
+  ) {
+    throw new BookingError("The shop's response could not be saved.", 500);
+  }
+  if (result.result !== "approved") {
+    const paymentId = cleanString(result.razorpay_payment_id);
+    const amountPaise = Number(result.platform_fee_paise);
+    if (!paymentId || !Number.isInteger(amountPaise) || amountPaise < 1) {
+      throw new BookingError("The booking was cancelled, but its fee refund needs support.", 500);
+    }
+    await refundPlatformFee({
+      bookingId,
+      paymentId,
+      amountPaise,
+    });
+  }
 }
 
 async function getOwnerShopIds(ownerId: string): Promise<string[]> {
@@ -751,11 +991,14 @@ export function isBookingRequest(value: unknown): value is {
 }
 
 export function isPartnerBookingUpdate(value: unknown): value is
-  | { status: "cancelled" | "completed" }
+  | { status: "cancelled" | "completed" | "approved" | "declined" }
   | { paymentStatus: "paid" } {
   return (
     isRecord(value) &&
-    ((value.status === "cancelled" || value.status === "completed") ||
+    ((value.status === "cancelled" ||
+      value.status === "completed" ||
+      value.status === "approved" ||
+      value.status === "declined") ||
       value.paymentStatus === "paid")
   );
 }

@@ -11,6 +11,7 @@ export type TimeSlot = {
 export type BookingPaymentMethod = "pay_at_shop" | "razorpay";
 export type BookingStatus =
   | "pending_payment"
+  | "pending_approval"
   | "confirmed"
   | "cancelled"
   | "completed"
@@ -27,6 +28,9 @@ export type CustomerBooking = {
   totalPrice: number;
   paymentMethod: BookingPaymentMethod;
   paymentStatus: string;
+  platformFeePaise: number;
+  platformFeeStatus: string;
+  approvalExpiresAt: string | null;
   status: BookingStatus;
   paymentUrl: string | null;
 };
@@ -58,7 +62,12 @@ async function readResponse<T>(response: Response): Promise<T> {
   return payload as T;
 }
 
-export function bookingDateChoices(count = 14): { value: string; label: string }[] {
+export function bookingDateChoices(count = 7): {
+  value: string;
+  weekday: string;
+  day: string;
+  month: string;
+}[] {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
     year: "numeric",
@@ -73,9 +82,15 @@ export function bookingDateChoices(count = 14): { value: string; label: string }
     const value = date.toISOString().slice(0, 10);
     return {
       value,
-      label: new Intl.DateTimeFormat("en-IN", {
+      weekday: new Intl.DateTimeFormat("en-IN", {
         weekday: "short",
+        timeZone: "Asia/Kolkata",
+      }).format(date),
+      day: new Intl.DateTimeFormat("en-IN", {
         day: "numeric",
+        timeZone: "Asia/Kolkata",
+      }).format(date),
+      month: new Intl.DateTimeFormat("en-IN", {
         month: "short",
         timeZone: "Asia/Kolkata",
       }).format(date),

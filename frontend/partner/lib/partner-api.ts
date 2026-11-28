@@ -81,7 +81,10 @@ export type PartnerBooking = {
   totalPrice: number;
   paymentMethod: "pay_at_shop" | "razorpay";
   paymentStatus: string;
-  status: "pending_payment" | "confirmed" | "cancelled" | "completed" | "expired" | "payment_conflict";
+  platformFeePaise: number;
+  platformFeeStatus: string;
+  approvalExpiresAt: string | null;
+  status: "pending_payment" | "pending_approval" | "confirmed" | "cancelled" | "completed" | "expired" | "payment_conflict";
   customerName?: string;
   customerPhone?: string;
 };
@@ -172,7 +175,7 @@ export function getPartnerBookings(
 export function updatePartnerBooking(
   token: string,
   bookingId: string,
-  status: "cancelled" | "completed",
+  status: "cancelled" | "completed" | "approved" | "declined",
 ): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(
     `/partner/bookings/${encodeURIComponent(bookingId)}`,

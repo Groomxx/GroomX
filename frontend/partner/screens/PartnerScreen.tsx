@@ -109,6 +109,38 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (mode !== "bookings" || !bookingShopId || !token) {
+      return;
+    }
+    let active = true;
+    let refreshing = false;
+    const refresh = async () => {
+      if (refreshing) {
+        return;
+      }
+      refreshing = true;
+      try {
+        const result = await getPartnerBookings(token, bookingShopId);
+        if (active) {
+          setBookings(result.bookings);
+          setError("");
+        }
+      } catch (reason) {
+        if (active) {
+          setError(reason instanceof Error ? reason.message : "Could not refresh shop bookings.");
+        }
+      } finally {
+        refreshing = false;
+      }
+    };
+    const timer = setInterval(() => void refresh(), 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [bookingShopId, mode, token]);
+
   async function saveToken(accessToken: string) {
     await SecureStore.setItemAsync(sessionKey, accessToken);
     setToken(accessToken);
@@ -174,7 +206,10 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
     }
   }
 
-  async function changeBookingStatus(bookingId: string, status: "cancelled" | "completed") {
+  async function changeBookingStatus(
+    bookingId: string,
+    status: "cancelled" | "completed" | "approved" | "declined",
+  ) {
     setError("");
     setUpdatingBookingId(bookingId);
     try {
@@ -237,7 +272,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
             : mode === "application"
               ? "Shop details are reviewed before they appear in customer search."
               : mode === "bookings"
-                ? "Appointments are reserved automatically when capacity is available."
+                ? "Customers pay the 30% platform fee first. Approve chair availability within 3 minutes."
                 : "Verified shops are visible to customers in the GroomX app."}
         </Text>
 
@@ -338,9 +373,42 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
                 <Text style={styles.shopAddress}>{booking.customerName} · {booking.customerPhone}</Text>
                 <Text style={styles.shopAddress}>{booking.services.map((service) => service.name).join(" + ")}</Text>
                 <Text style={styles.status}>
-                  {booking.status.replace("_", " ")} · {booking.paymentMethod === "razorpay" ? "Online" : "Pay at shop"} ({booking.paymentStatus.replace("_", " ")})
+                  {booking.status === "pending_approval"
+                    ? "Waiting for your chair approval"
+                    : booking.status.replace("_", " ")}
                 </Text>
                 <Text style={styles.shopAddress}>₹{booking.totalPrice.toLocaleString("en-IN")}</Text>
+                {booking.platformFeePaise > 0 ? (
+                  <Text style={styles.shopAddress}>
+                    Platform fee ₹{(booking.platformFeePaise / 100).toLocaleString("en-IN", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })} · {booking.platformFeeStatus.replace("_", " ")} · balance {booking.paymentStatus.replace("_", " ")}
+                  </Text>
+                ) : (
+                  <Text style={styles.shopAddress}>
+                    {booking.paymentMethod === "razorpay" ? "Online" : "Pay at shop"} · {booking.paymentStatus.replace("_", " ")}
+                  </Text>
+                )}
+                {booking.status === "pending_approval" ? (
+                  <>
+                    <Text style={styles.shopAddress}>
+                      Check the chair now; approve within 3 minutes or the request expires and the fee is refunded.
+                    </Text>
+                    <View style={styles.bookingActions}>
+                      <ActionButton
+                        title={updatingBookingId === booking.id ? "Updating..." : "Approve chair"}
+                        disabled={Boolean(updatingBookingId)}
+                        onPress={() => void changeBookingStatus(booking.id, "approved")}
+                      />
+                      <ActionButton
+                        title={updatingBookingId === booking.id ? "Updating..." : "Decline"}
+                        disabled={Boolean(updatingBookingId)}
+                        onPress={() => void changeBookingStatus(booking.id, "declined")}
+                      />
+                    </View>
+                  </>
+                ) : null}
                 {booking.status === "confirmed" ? (
                   <View style={styles.bookingActions}>
                     <ActionButton

@@ -238,6 +238,7 @@ begin
       set booking_status = 'pending_approval',
           platform_fee_status = 'paid',
           razorpay_payment_id = p_payment_id,
+          paid_at = p_paid_at,
           expires_at = now() + interval '3 minutes'
       where id = v_booking.id;
     return 'approval_pending';
@@ -296,7 +297,8 @@ begin
   update public.bookings
     set booking_status = 'confirmed',
         payment_status = 'paid',
-        razorpay_payment_id = p_payment_id
+        razorpay_payment_id = p_payment_id,
+        paid_at = p_paid_at
     where id = v_booking.id;
   return 'confirmed';
 end;

@@ -6,10 +6,14 @@ export type BookingStatus =
   | "pending_payment"
   | "pending_approval"
   | "confirmed"
+  | "checked_in"
   | "cancelled"
   | "completed"
+  | "no_show"
   | "expired"
   | "payment_conflict";
+
+export const VISIT_GRACE_PERIOD_MINUTES = 10;
 
 type ShopService = {
   id: string;
@@ -853,6 +857,163 @@ export async function listPartnerBookings(ownerId: string, shopId: string): Prom
   }));
 }
 
+export type PartnerVisitStatus =
+  | "pending"
+  | "checked_in"
+  | "completed_on_time"
+  | "completed_late"
+  | "no_show"
+  | "cancelled";
+
+export type PartnerVisitRecord = {
+  id: string;
+  shopId: string;
+  shopName: string;
+  customerName: string;
+  customerPhone: string;
+  customerCategory: null;
+  barberName: null;
+  services: SelectedService[];
+  scheduledAt: string;
+  endsAt: string;
+  actualArrivalAt: string | null;
+  arrivalDelayMinutes: number | null;
+  completedAt: string | null;
+  markedNoShowAt: string | null;
+  status: PartnerVisitStatus;
+};
+
+export type PartnerVisitHistory = {
+  records: PartnerVisitRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: {
+    total: number;
+    completed: number;
+    onTime: number;
+    late: number;
+    noShows: number;
+    cancelled: number;
+  };
+};
+
+export type PartnerVisitFilters = {
+  shopId?: string;
+  search?: string;
+  status?: PartnerVisitStatus | "all";
+  dateFrom?: string;
+  dateTo?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+function visitStatus(booking: {
+  booking_status: string;
+  starts_at: string;
+  actual_arrival_at: string | null;
+}): PartnerVisitStatus {
+  if (booking.booking_status === "cancelled") return "cancelled";
+  if (booking.booking_status === "no_show") return "no_show";
+  if (booking.booking_status === "checked_in") return "checked_in";
+  if (booking.booking_status === "completed") {
+    if (!booking.actual_arrival_at) return "completed_on_time";
+    const delay = Math.max(
+      0,
+      Math.floor((new Date(booking.actual_arrival_at).getTime() - new Date(booking.starts_at).getTime()) / 60000),
+    );
+    return delay <= VISIT_GRACE_PERIOD_MINUTES ? "completed_on_time" : "completed_late";
+  }
+  return "pending";
+}
+
+export async function listPartnerVisitHistory(
+  ownerId: string,
+  filters: PartnerVisitFilters,
+): Promise<PartnerVisitHistory> {
+  await expirePendingBookings(filters.shopId);
+  let shopsQuery = supabase
+    .from("partner_shops")
+    .select("id, name")
+    .eq("owner_id", ownerId);
+  if (filters.shopId) {
+    shopsQuery = shopsQuery.eq("id", filters.shopId);
+  }
+  const shopsResult = await shopsQuery;
+  if (shopsResult.error) {
+    throw new BookingError("Could not verify partner shop ownership.", 500);
+  }
+  const shops = shopsResult.data ?? [];
+  if (shops.length === 0) {
+    throw new BookingError("Shop not found for this partner account.", 404);
+  }
+  const shopIds = shops.map((shop) => shop.id);
+  const shopNames = new Map(shops.map((shop) => [shop.id, shop.name]));
+
+  let query = supabase
+    .from("bookings")
+    .select("id, shop_id, customer_name, customer_phone, starts_at, ends_at, services, booking_status, actual_arrival_at, completed_at, marked_no_show_at")
+    .in("shop_id", shopIds);
+  if (filters.search?.trim()) {
+    query = query.ilike("customer_name", `%${filters.search.trim()}%`);
+  }
+  if (filters.dateFrom) query = query.gte("starts_at", `${filters.dateFrom}T00:00:00+05:30`);
+  if (filters.dateTo) query = query.lte("starts_at", `${filters.dateTo}T23:59:59.999+05:30`);
+  const result = await query.order("starts_at", { ascending: false });
+  if (result.error) {
+    throw new BookingError("Could not load customer visit history.", 500);
+  }
+
+  let records = (result.data ?? []).map((booking) => {
+    const status = visitStatus(booking);
+    const arrivalDelayMinutes = booking.actual_arrival_at
+      ? Math.max(
+          0,
+          Math.floor((new Date(booking.actual_arrival_at).getTime() - new Date(booking.starts_at).getTime()) / 60000),
+        )
+      : null;
+    return {
+      id: booking.id,
+      shopId: booking.shop_id,
+      shopName: shopNames.get(booking.shop_id) ?? "GroomX shop",
+      customerName: booking.customer_name,
+      customerPhone: booking.customer_phone,
+      customerCategory: null,
+      barberName: null,
+      services: booking.services as SelectedService[],
+      scheduledAt: booking.starts_at,
+      endsAt: booking.ends_at,
+      actualArrivalAt: booking.actual_arrival_at,
+      arrivalDelayMinutes,
+      completedAt: booking.completed_at,
+      markedNoShowAt: booking.marked_no_show_at,
+      status,
+    } satisfies PartnerVisitRecord;
+  });
+  if (filters.status && filters.status !== "all") {
+    records = records.filter((record) => record.status === filters.status);
+  }
+
+  const summary = {
+    total: records.length,
+    completed: records.filter((record) => record.status === "completed_on_time" || record.status === "completed_late").length,
+    onTime: records.filter((record) => record.status === "completed_on_time").length,
+    late: records.filter((record) => record.status === "completed_late").length,
+    noShows: records.filter((record) => record.status === "no_show").length,
+    cancelled: records.filter((record) => record.status === "cancelled").length,
+  };
+  const page = Math.max(1, filters.page ?? 1);
+  const pageSize = Math.min(100, Math.max(1, filters.pageSize ?? 25));
+  const offset = (page - 1) * pageSize;
+  return {
+    records: records.slice(offset, offset + pageSize),
+    total: records.length,
+    page,
+    pageSize,
+    summary,
+  };
+}
+
 export async function respondToPartnerBooking(
   ownerId: string,
   bookingId: string,
@@ -918,17 +1079,22 @@ export async function updatePartnerBooking(
   const shopIds = await getOwnerShopIds(ownerId);
   const { data: current, error: lookupError } = await supabase
     .from("bookings")
-    .select("payment_method, payment_status")
+    .select("payment_method, payment_status, booking_status")
     .eq("id", bookingId)
     .in("shop_id", shopIds)
-    .eq("booking_status", "confirmed")
     .maybeSingle();
   if (lookupError) {
     console.error(`Partner booking lookup failed: ${lookupError.code ?? ""} ${lookupError.message}`);
     throw new BookingError("Could not load this booking.", 500);
   }
   if (!current) {
-    throw new BookingError("Only confirmed bookings can be cancelled or completed.", 409);
+    throw new BookingError("This booking was not found for your shop.", 404);
+  }
+  if (status === "completed" && current.booking_status !== "checked_in") {
+    throw new BookingError("Check in the customer before marking the appointment complete.", 409);
+  }
+  if (status === "cancelled" && !["confirmed", "checked_in"].includes(current.booking_status)) {
+    throw new BookingError("This appointment can no longer be cancelled.", 409);
   }
   const paymentStatus =
     status === "cancelled" &&
@@ -938,10 +1104,14 @@ export async function updatePartnerBooking(
       : current.payment_status;
   const { data, error } = await supabase
     .from("bookings")
-    .update({ booking_status: status, payment_status: paymentStatus })
+    .update({
+      booking_status: status,
+      payment_status: paymentStatus,
+      ...(status === "completed" ? { completed_at: new Date().toISOString() } : {}),
+    })
     .eq("id", bookingId)
     .in("shop_id", shopIds)
-    .eq("booking_status", "confirmed")
+    .in("booking_status", status === "completed" ? ["checked_in"] : ["confirmed", "checked_in"])
     .select("id")
     .maybeSingle();
   if (error) {
@@ -949,7 +1119,52 @@ export async function updatePartnerBooking(
     throw new BookingError("Could not update this booking.", 500);
   }
   if (!data) {
-    throw new BookingError("Only confirmed bookings can be cancelled or completed.", 409);
+    throw new BookingError("The appointment state changed. Refresh and try again.", 409);
+  }
+}
+
+export async function checkInPartnerBooking(ownerId: string, bookingId: string): Promise<void> {
+  const shopIds = await getOwnerShopIds(ownerId);
+  const now = new Date().toISOString();
+  const { data, error } = await supabase
+    .from("bookings")
+    .update({
+      booking_status: "checked_in",
+      actual_arrival_at: now,
+    })
+    .eq("id", bookingId)
+    .in("shop_id", shopIds)
+    .eq("booking_status", "confirmed")
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    throw new BookingError("Could not record customer check-in.", 500);
+  }
+  if (!data) {
+    throw new BookingError("Only a confirmed appointment can be checked in.", 409);
+  }
+}
+
+export async function markPartnerBookingNoShow(ownerId: string, bookingId: string): Promise<void> {
+  const shopIds = await getOwnerShopIds(ownerId);
+  const now = new Date().toISOString();
+  const { data, error } = await supabase
+    .from("bookings")
+    .update({
+      booking_status: "no_show",
+      marked_no_show_at: now,
+      marked_no_show_by: ownerId,
+    })
+    .eq("id", bookingId)
+    .in("shop_id", shopIds)
+    .eq("booking_status", "confirmed")
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    throw new BookingError("Could not mark the appointment as no-show.", 500);
+  }
+  if (!data) {
+    throw new BookingError("Only a confirmed appointment can be marked as no-show.", 409);
   }
 }
 
@@ -957,12 +1172,12 @@ export async function markPartnerBookingPaid(ownerId: string, bookingId: string)
   const shopIds = await getOwnerShopIds(ownerId);
   const { data, error } = await supabase
     .from("bookings")
-    .update({ payment_status: "paid" })
+    .update({ payment_status: "paid", paid_at: new Date().toISOString() })
     .eq("id", bookingId)
     .in("shop_id", shopIds)
     .eq("payment_method", "pay_at_shop")
     .eq("payment_status", "unpaid")
-    .in("booking_status", ["confirmed", "completed"])
+    .in("booking_status", ["confirmed", "checked_in", "completed"])
     .select("id")
     .maybeSingle();
   if (error) {
@@ -991,12 +1206,14 @@ export function isBookingRequest(value: unknown): value is {
 }
 
 export function isPartnerBookingUpdate(value: unknown): value is
-  | { status: "cancelled" | "completed" | "approved" | "declined" }
+  | { status: "cancelled" | "completed" | "checked_in" | "no_show" | "approved" | "declined" }
   | { paymentStatus: "paid" } {
   return (
     isRecord(value) &&
     ((value.status === "cancelled" ||
       value.status === "completed" ||
+    value.status === "checked_in" ||
+    value.status === "no_show" ||
       value.status === "approved" ||
       value.status === "declined") ||
       value.paymentStatus === "paid")

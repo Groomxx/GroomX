@@ -22,6 +22,7 @@ import { ShopScreen } from "./customer/src/screens/ShopScreen";
 import { SlotsScreen } from "./customer/src/screens/SlotsScreen";
 import PartnerScreen from "./partner/screens/PartnerScreen";
 import AdminScreen from "./admin/screens/AdminScreen";
+import { deleteSession, getSession, setSession } from "./shared/sessionStorage";
 
 export default function App() {
   return (
@@ -39,6 +40,7 @@ function AppRoot() {
   const [customer, setCustomer] = useState<SignedInCustomer | null>(null);
   const [customerToken, setCustomerToken] = useState("");
   const [accountOpen, setAccountOpen] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
   const [partnerOpen, setPartnerOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [pendingCategory, setPendingCategory] = useState<Category | null>(null);
@@ -52,6 +54,25 @@ function AppRoot() {
   const [partnerShops, setPartnerShops] = useState<Shop[]>([]);
   const [shopLoadError, setShopLoadError] = useState("");
   const [shopsLoading, setShopsLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    getSession("groomx-customer-session")
+      .then(async (saved) => {
+        if (!saved) return;
+        try {
+          const value = JSON.parse(saved) as { customer: SignedInCustomer; token: string };
+          if (active && value.customer && value.token) {
+            setSignedIn(true);
+            setCustomer(value.customer);
+            setCustomerToken(value.token);
+          }
+        } catch {
+          await deleteSession("groomx-customer-session");
+        }
+      });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -159,6 +180,10 @@ function AppRoot() {
         setAccountOpen(false);
         return true;
       }
+      if (loginOpen) {
+        setLoginOpen(false);
+        return true;
+      }
       if ((pendingCategory || pendingShop) && !signedIn) {
         setPendingCategory(null);
         setPendingShop(null);
@@ -181,9 +206,10 @@ function AppRoot() {
     });
 
     return () => subscription.remove();
-  }, [accountOpen, partnerOpen, adminOpen, pendingCategory, pendingShop, signedIn, bookingOpen, selectedShop, selectedCategory, closeAdmin]);
+  }, [accountOpen, loginOpen, partnerOpen, adminOpen, pendingCategory, pendingShop, signedIn, bookingOpen, selectedShop, selectedCategory, closeAdmin]);
 
   function logout() {
+    void deleteSession("groomx-customer-session");
     setSignedIn(false);
     setCustomer(null);
     setCustomerToken("");
@@ -201,6 +227,7 @@ function AppRoot() {
   let screen = (
     <DiscoverScreen
       customerName={customer?.name ?? null}
+      onOpenLogin={() => setLoginOpen(true)}
       onOpenAccount={() => setAccountOpen(true)}
       onOpenAdmin={() => setAdminOpen(true)}
       onOpenCategory={openCategory}
@@ -213,9 +240,38 @@ function AppRoot() {
   if (adminOpen) {
     screen = <AdminScreen onBack={closeAdmin} />;
   } else if (partnerOpen) {
-    screen = <PartnerScreen onBack={() => setPartnerOpen(false)} />;
+    screen = (
+      <PartnerScreen
+        onBack={() => setPartnerOpen(false)}
+        onLogout={() => {
+          setPartnerOpen(false);
+          setSignedIn(false);
+          setCustomer(null);
+          setCustomerToken("");
+        }}
+      />
+    );
   } else if (accountOpen && customer) {
     screen = <AccountScreen customer={customer} customerToken={customerToken} onBack={() => setAccountOpen(false)} onLogout={logout} />;
+  } else if (loginOpen && !signedIn) {
+    screen = (
+      <AuthScreen
+        categoryName="GroomX"
+        initialMode="login"
+        onBack={() => setLoginOpen(false)}
+        onPartnerPress={() => {
+          setLoginOpen(false);
+          setPartnerOpen(true);
+        }}
+        onSuccess={(next, token) => {
+          void setSession("groomx-customer-session", JSON.stringify({ customer: next, token }));
+          setSignedIn(true);
+          setCustomer(next);
+          setCustomerToken(token);
+          setLoginOpen(false);
+        }}
+      />
+    );
   } else if ((pendingCategory || pendingShop) && !signedIn) {
     screen = (
       <AuthScreen

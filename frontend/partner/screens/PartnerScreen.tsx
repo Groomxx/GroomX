@@ -9,23 +9,29 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
 import { ShopApplicationForm } from "../components/ShopApplicationForm";
+import { PartnerAnalyticsPanel } from "../components/PartnerAnalytics";
 import { PARTNER_TERMS_VERSION } from "../lib/partner-terms";
+import { dummyReviewsForShop } from "../lib/dummy-reviews";
 import {
   getMyShops,
   getPartnerBookings,
+  getPartnerVisitHistory,
   logInPartner,
   markPartnerBookingPaid,
   signUpPartner,
   submitShopApplication,
   updatePartnerBooking,
   type PartnerBooking,
+  type PartnerVisitHistory,
+  type PartnerVisitStatus,
   type PartnerShop,
   type ShopApplicationInput,
 } from "../lib/partner-api";
 
-type ScreenMode = "login" | "signup" | "application" | "shops" | "bookings";
+type ScreenMode = "login" | "signup" | "application" | "dashboard" | "shops" | "shop_management" | "bookings" | "history" | "analytics";
 
 const sessionKey = "groomx-partner-session";
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -56,7 +62,13 @@ function createEmptyShop(): ShopApplicationInput {
   };
 }
 
-export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
+export default function PartnerHomeScreen({
+  onBack,
+  onLogout,
+}: {
+  onBack: () => void;
+  onLogout?: () => void;
+}) {
   const [mode, setMode] = useState<ScreenMode>("login");
   const [token, setToken] = useState("");
   const [shops, setShops] = useState<PartnerShop[]>([]);
@@ -73,11 +85,20 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
   const [password, setPassword] = useState("");
   const [shop, setShop] = useState<ShopApplicationInput>(createEmptyShop);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [history, setHistory] = useState<PartnerVisitHistory | null>(null);
+  const [historyShopId, setHistoryShopId] = useState("");
+  const [historySearch, setHistorySearch] = useState("");
+  const [historyStatus, setHistoryStatus] = useState<PartnerVisitStatus | "all">("all");
+  const [historyDatePreset, setHistoryDatePreset] = useState("30");
+  const [historyDateFrom, setHistoryDateFrom] = useState("");
+  const [historyDateTo, setHistoryDateTo] = useState("");
+  const [partnerName, setPartnerName] = useState("");
+  const [selectedShopId, setSelectedShopId] = useState("");
 
   async function loadShops(accessToken: string) {
     const result = await getMyShops(accessToken);
     setShops(result.shops);
-    setMode(result.shops.length > 0 ? "shops" : "application");
+    setMode(result.shops.length > 0 ? "dashboard" : "application");
   }
 
   useEffect(() => {
@@ -92,7 +113,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
           if (active) {
             setToken(savedToken);
             setShops(result.shops);
-            setMode(result.shops.length > 0 ? "shops" : "application");
+            setMode(result.shops.length > 0 ? "dashboard" : "application");
           }
         } catch (reason) {
           if (active) {
@@ -163,6 +184,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
         mode === "signup"
           ? await signUpPartner({ firstName, lastName, phone, email, password })
           : await logInPartner({ email, password });
+      setPartnerName(result.partner.name);
       await saveToken(result.token);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not sign in.");
@@ -190,12 +212,103 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
         termsVersion: PARTNER_TERMS_VERSION,
       });
       setShops((current) => [result.shop, ...current]);
-      setMode("shops");
+      setMode("dashboard");
       setShop(createEmptyShop());
       setTermsAccepted(false);
       setNotice("Application sent. Your shop will appear to customers after verification.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not submit the shop application.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function localDateInput(date: Date): string {
+    const offset = date.getTimezoneOffset();
+    return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 10);
+  }
+
+  function presetDates(preset: string): { dateFrom: string; dateTo: string } {
+    const now = new Date();
+    const today = localDateInput(now);
+    if (preset === "today") return { dateFrom: today, dateTo: today };
+    if (preset === "yesterday") {
+      const yesterday = new Date(now);
+      yesterday.setDate(yesterday.getDate() - 1);
+      const value = localDateInput(yesterday);
+      return { dateFrom: value, dateTo: value };
+    }
+    const days = preset === "7" ? 7 : 30;
+    const start = new Date(now);
+    start.setDate(start.getDate() - (days - 1));
+    return { dateFrom: localDateInput(start), dateTo: today };
+  }
+
+  async function loadVisitHistory(
+    shopId = historyShopId,
+    status = historyStatus,
+    search = historySearch,
+    preset = historyDatePreset,
+  ) {
+    setLoading(true);
+    setError("");
+    try {
+      const range = preset === "custom"
+        ? { dateFrom: historyDateFrom, dateTo: historyDateTo }
+        : presetDates(preset);
+      const result = await getPartnerVisitHistory(token, {
+        shopId: shopId || undefined,
+        status,
+        search,
+        dateFrom: range.dateFrom || undefined,
+        dateTo: range.dateTo || undefined,
+      });
+      setHistory(result);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not load customer visit history.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function changeHistoryStatus(
+    bookingId: string,
+    status: "checked_in" | "completed" | "no_show",
+  ) {
+    setError("");
+    setUpdatingBookingId(bookingId);
+    try {
+      await updatePartnerBooking(token, bookingId, status);
+      await loadVisitHistory();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not update this appointment.");
+    } finally {
+      setUpdatingBookingId("");
+    }
+  }
+
+  function openAnalytics() {
+    setError("");
+    setNotice("");
+    setMode("analytics");
+  }
+
+  async function openHistory() {
+    setMode("history");
+    await loadVisitHistory(historyShopId, "all", "");
+  }
+
+  async function openShopManagement(shopId: string) {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await getPartnerBookings(token, shopId);
+      setBookings(result.bookings);
+      setBookingShopId(shopId);
+      setSelectedShopId(shopId);
+      setMode("shop_management");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not open shop management.");
     } finally {
       setLoading(false);
     }
@@ -219,7 +332,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
 
   async function changeBookingStatus(
     bookingId: string,
-    status: "cancelled" | "completed" | "approved" | "declined",
+    status: "cancelled" | "completed" | "checked_in" | "no_show" | "approved" | "declined",
   ) {
     setError("");
     setUpdatingBookingId(bookingId);
@@ -256,6 +369,8 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
     setNotice("");
     setError("");
     setTermsAccepted(false);
+    setPartnerName("");
+    onLogout?.();
   }
 
   const inputStyle = [styles.input];
@@ -264,6 +379,7 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
     <SafeAreaView style={styles.safe}>
       <View style={styles.content}>
         <Pressable onPress={onBack} style={styles.back}>
+          <MaterialCommunityIcons name="arrow-left" size={18} color="#1F6B4A" />
           <Text style={styles.link}>Back to GroomX</Text>
         </Pressable>
         <Text style={styles.brand}>GroomX Partner</Text>
@@ -274,8 +390,14 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
               ? "Create your partner account"
               : mode === "application"
                 ? "List your shop"
+                : mode === "dashboard"
+                  ? (partnerName ? `Welcome, ${partnerName}` : "Partner Dashboard")
                 : mode === "bookings"
                   ? "Shop bookings"
+                  : mode === "history"
+                    ? "Customer Visit History"
+                  : mode === "analytics"
+                    ? "Business Analytics"
                   : "Your shop applications"}
         </Text>
         <Text style={styles.subtitle}>
@@ -283,8 +405,16 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
             ? "Manage your salon and reach customers in your area."
             : mode === "application"
               ? "Shop details are reviewed before they appear in customer search."
+              : mode === "dashboard"
+                ? "Manage your shops, appointments, history, and business performance."
+              : mode === "shop_management"
+                ? "View this shop's bookings and illustrative customer reviews."
               : mode === "bookings"
                 ? "Customers pay the 30% platform fee first. Approve chair availability within 3 minutes."
+                : mode === "history"
+                  ? "Review appointments and manage customer arrivals for your own shops."
+                : mode === "analytics"
+                  ? "Understand revenue, customer footfall, peak hours, and appointment performance."
                 : "Verified shops are visible to customers in the GroomX app."}
         </Text>
 
@@ -334,10 +464,35 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
           </View>
         ) : null}
 
+        {mode === "dashboard" ? (
+          <ScrollView contentContainerStyle={styles.form}>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+            <View style={styles.dashboardNav}>
+              <Text style={styles.navLabel}>Partner Dashboard</Text>
+              <ActionButton title="Customer Visit History" onPress={() => void openHistory()} />
+              <ActionButton title="Business Analytics" onPress={openAnalytics} />
+              <ActionButton title="Add New Shop" onPress={() => { setShop(createEmptyShop()); setTermsAccepted(false); setMode("application"); }} />
+              <ActionButton title="Existing Shops" onPress={() => setMode("shops")} />
+            </View>
+            <View style={styles.summaryGrid}>
+              <View style={styles.summaryCard}>
+                <Text style={styles.summaryValue}>{shops.length}</Text>
+                <Text style={styles.summaryLabel}>Registered shops</Text>
+              </View>
+            </View>
+            <Pressable onPress={() => void signOut()}>
+              <Text style={styles.link}>Log out</Text>
+            </Pressable>
+          </ScrollView>
+        ) : null}
+
         {mode === "shops" ? (
           <ScrollView contentContainerStyle={styles.form}>
             {notice ? <Text style={styles.notice}>{notice}</Text> : null}
             {error ? <Text style={styles.error}>{error}</Text> : null}
+            <View style={styles.dashboardNav}>
+              <Text style={styles.navLabel}>Existing Shops</Text>
+            </View>
             {shops.map((item) => (
               <View key={item.id} style={styles.shopCard}>
                 <Text style={styles.shopName}>{item.name}</Text>
@@ -346,7 +501,11 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
                 <Text style={styles.shopAddress}>
                   {item.services.length} services · {item.bookingCapacity} simultaneous appointments · {item.openingHours.filter((hours) => hours.open).length} open days
                 </Text>
-                <ActionButton title="View bookings" onPress={() => void openBookings(item.id)} />
+                {item.photoUrl ? <Text style={styles.shopAddress}>Photo: {item.photoUrl}</Text> : null}
+                <ActionButton
+                  title="Manage shop"
+                  onPress={() => void openShopManagement(item.id)}
+                />
               </View>
             ))}
             <ActionButton
@@ -359,10 +518,48 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
                 setMode("application");
               }}
             />
+            <ActionButton title="Back to partner dashboard" onPress={() => setMode("dashboard")} />
             <Pressable onPress={() => void signOut()}>
               <Text style={styles.link}>Log out</Text>
             </Pressable>
           </ScrollView>
+        ) : null}
+
+        {mode === "shop_management" ? (
+          (() => {
+            const selectedShop = shops.find((shop) => shop.id === selectedShopId);
+            if (!selectedShop) {
+              return <Text style={styles.shopAddress}>This shop is not available for your account.</Text>;
+            }
+            const reviews = dummyReviewsForShop(selectedShop.id, selectedShop.name);
+            const average = reviews.reduce((total, review) => total + review.rating, 0) / reviews.length;
+            return (
+              <ScrollView contentContainerStyle={styles.form}>
+                {error ? <Text style={styles.error}>{error}</Text> : null}
+                <View style={styles.shopCard}>
+                  <Text style={styles.shopName}>{selectedShop.name}</Text>
+                  {selectedShop.photoUrl ? <Text style={styles.shopAddress}>Photo: {selectedShop.photoUrl}</Text> : null}
+                  <Text style={styles.shopAddress}>{selectedShop.description}</Text>
+                  <Text style={styles.shopAddress}>{selectedShop.address}, {selectedShop.area}, {selectedShop.city}</Text>
+                  <ActionButton title="View bookings" onPress={() => void openBookings(selectedShop.id)} />
+                </View>
+
+                <View style={styles.dashboardNav}>
+                  <Text style={styles.navLabel}>Customer Reviews</Text>
+                  <Text style={styles.shopAddress}>{average.toFixed(1)} stars · {reviews.length} illustrative reviews</Text>
+                  <Text style={styles.notice}>Dummy data only. Real customer review submission is not enabled.</Text>
+                </View>
+                {reviews.map((review) => (
+                  <View key={review.id} style={styles.shopCard}>
+                    <Text style={styles.shopName}>{review.customerName} · {review.rating}/5</Text>
+                    <Text style={styles.shopAddress}>{review.comment}</Text>
+                    <Text style={styles.shopAddress}>{review.date}</Text>
+                  </View>
+                ))}
+                <ActionButton title="Back to existing shops" onPress={() => setMode("shops")} />
+              </ScrollView>
+            );
+          })()
         ) : null}
 
         {mode === "bookings" ? (
@@ -427,20 +624,34 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
                 {booking.status === "confirmed" ? (
                   <View style={styles.bookingActions}>
                     <ActionButton
-                      title={updatingBookingId === booking.id ? "Updating..." : "Mark complete"}
+                      title={updatingBookingId === booking.id ? "Updating..." : "Mark checked-in"}
                       disabled={Boolean(updatingBookingId)}
-                      onPress={() => void changeBookingStatus(booking.id, "completed")}
+                      onPress={() => void changeBookingStatus(booking.id, "checked_in")}
                     />
                     <ActionButton
                       title={updatingBookingId === booking.id ? "Updating..." : "Cancel booking"}
                       disabled={Boolean(updatingBookingId)}
                       onPress={() => void changeBookingStatus(booking.id, "cancelled")}
                     />
+                    <ActionButton
+                      title={updatingBookingId === booking.id ? "Updating..." : "Mark no-show"}
+                      disabled={Boolean(updatingBookingId)}
+                      onPress={() => void changeBookingStatus(booking.id, "no_show")}
+                    />
+                  </View>
+                ) : null}
+                {booking.status === "checked_in" ? (
+                  <View style={styles.bookingActions}>
+                    <ActionButton
+                      title={updatingBookingId === booking.id ? "Updating..." : "Mark completed"}
+                      disabled={Boolean(updatingBookingId)}
+                      onPress={() => void changeBookingStatus(booking.id, "completed")}
+                    />
                   </View>
                 ) : null}
                 {booking.paymentMethod === "pay_at_shop" &&
                 booking.paymentStatus === "unpaid" &&
-                (booking.status === "confirmed" || booking.status === "completed") ? (
+                (booking.status === "confirmed" || booking.status === "checked_in" || booking.status === "completed") ? (
                   <ActionButton
                     title={updatingBookingId === booking.id ? "Updating..." : "Mark payment received"}
                     disabled={Boolean(updatingBookingId)}
@@ -456,6 +667,130 @@ export default function PartnerHomeScreen({ onBack }: { onBack: () => void }) {
                 setMode("shops");
               }}
             />
+          </ScrollView>
+        ) : null}
+
+        {mode === "analytics" ? (
+          <PartnerAnalyticsPanel
+            token={token}
+            shops={shops}
+            onBack={() => setMode("shops")}
+          />
+        ) : null}
+
+        {mode === "history" ? (
+          <ScrollView contentContainerStyle={styles.form}>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+            <TextInput
+              value={historySearch}
+              onChangeText={setHistorySearch}
+              placeholder="Search customer name"
+              style={styles.input}
+              onSubmitEditing={() => void loadVisitHistory(historyShopId, historyStatus, historySearch)}
+            />
+            {shops.length > 1 ? (
+              <View style={styles.filterRow}>
+                <Pressable onPress={() => { setHistoryShopId(""); void loadVisitHistory("", historyStatus, historySearch); }} style={[styles.filterPill, !historyShopId && styles.filterPillActive]}>
+                  <Text style={[styles.filterText, !historyShopId && styles.filterTextActive]}>All shops</Text>
+                </Pressable>
+                {shops.map((shop) => (
+                  <Pressable
+                    key={shop.id}
+                    onPress={() => { setHistoryShopId(shop.id); void loadVisitHistory(shop.id, historyStatus, historySearch); }}
+                    style={[styles.filterPill, historyShopId === shop.id && styles.filterPillActive]}
+                  >
+                    <Text style={[styles.filterText, historyShopId === shop.id && styles.filterTextActive]}>{shop.name}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            <View style={styles.filterRow}>
+              {(["today", "yesterday", "7", "30", "custom"] as const).map((preset) => (
+                <Pressable
+                  key={preset}
+                  onPress={() => {
+                    setHistoryDatePreset(preset);
+                    if (preset !== "custom") void loadVisitHistory(historyShopId, historyStatus, historySearch, preset);
+                  }}
+                  style={[styles.filterPill, historyDatePreset === preset && styles.filterPillActive]}
+                >
+                  <Text style={[styles.filterText, historyDatePreset === preset && styles.filterTextActive]}>
+                    {preset === "today" ? "Today" : preset === "yesterday" ? "Yesterday" : preset === "7" ? "Last 7 days" : preset === "30" ? "Last 30 days" : "Custom"}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {historyDatePreset === "custom" ? (
+              <View style={styles.filterRow}>
+                <TextInput value={historyDateFrom} onChangeText={setHistoryDateFrom} placeholder="From YYYY-MM-DD" style={[styles.input, styles.dateInput]} />
+                <TextInput value={historyDateTo} onChangeText={setHistoryDateTo} placeholder="To YYYY-MM-DD" style={[styles.input, styles.dateInput]} />
+                <ActionButton title="Apply dates" onPress={() => void loadVisitHistory()} />
+              </View>
+            ) : null}
+            <View style={styles.filterRow}>
+              <Pressable onPress={() => setHistoryStatus("all")} style={[styles.filterPill, historyStatus === "all" && styles.filterPillActive]}><Text style={styles.filterText}>All status</Text></Pressable>
+              {(["pending", "checked_in", "completed_on_time", "completed_late", "no_show", "cancelled"] as const).map((status) => (
+                <Pressable
+                  key={status}
+                  onPress={() => {
+                    setHistoryStatus(status);
+                    void loadVisitHistory(historyShopId, status, historySearch);
+                  }}
+                  style={[styles.filterPill, historyStatus === status && styles.filterPillActive]}
+                >
+                  <Text style={styles.filterText}>{status.replaceAll("_", " ")}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {history?.summary ? (
+              <View style={styles.summaryGrid}>
+                {[
+                  ["Total", history.summary.total],
+                  ["Completed", history.summary.completed],
+                  ["On time", history.summary.onTime],
+                  ["Late", history.summary.late],
+                  ["No-shows", history.summary.noShows],
+                  ["Cancelled", history.summary.cancelled],
+                ].map(([label, value]) => (
+                  <View key={String(label)} style={styles.summaryCard}>
+                    <Text style={styles.summaryValue}>{value}</Text>
+                    <Text style={styles.summaryLabel}>{label}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            {history?.records.length === 0 ? <Text style={styles.shopAddress}>No appointment records match these filters.</Text> : null}
+            {history?.records.map((record) => (
+              <View key={record.id} style={styles.shopCard}>
+                <Text style={styles.shopName}>{record.customerName}</Text>
+                <Text style={styles.shopAddress}>{record.customerPhone}</Text>
+                <Text style={styles.shopAddress}>Shop: {record.shopName}</Text>
+                <Text style={styles.shopAddress}>Services: {record.services.map((service) => service.name).join(" + ")}</Text>
+                <Text style={styles.shopAddress}>Customer category: Not collected · Barber/stylist: Not applicable</Text>
+                <Text style={styles.shopAddress}>
+                  Scheduled: {new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(record.scheduledAt))}
+                </Text>
+                <Text style={styles.shopAddress}>
+                  Arrival: {record.actualArrivalAt
+                    ? new Intl.DateTimeFormat("en-IN", { timeStyle: "short", timeZone: "Asia/Kolkata" }).format(new Date(record.actualArrivalAt))
+                    : "No arrival"}
+                </Text>
+                <Text style={styles.shopAddress}>Arrival delay: {record.arrivalDelayMinutes ?? "—"} minutes</Text>
+                <Text style={styles.status}>Status: {record.status.replaceAll("_", " ")}</Text>
+                {record.status === "pending" ? (
+                  <View style={styles.bookingActions}>
+                    <ActionButton title="Mark checked-in" disabled={Boolean(updatingBookingId)} onPress={() => void changeHistoryStatus(record.id, "checked_in")} />
+                    <ActionButton title="Mark no-show" disabled={Boolean(updatingBookingId)} onPress={() => void changeHistoryStatus(record.id, "no_show")} />
+                  </View>
+                ) : null}
+                {record.status === "checked_in" ? (
+                  <View style={styles.bookingActions}>
+                    <ActionButton title="Mark completed" disabled={Boolean(updatingBookingId)} onPress={() => void changeHistoryStatus(record.id, "completed")} />
+                  </View>
+                ) : null}
+              </View>
+            ))}
+            <ActionButton title="Back to partner dashboard" onPress={() => setMode("shops")} />
           </ScrollView>
         ) : null}
 
@@ -512,6 +847,9 @@ const styles = StyleSheet.create({
   },
   back: {
     alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
   heading: {
     color: "#1C1917",
@@ -595,5 +933,66 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
     textTransform: "capitalize",
+  },
+  dashboardNav: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+  },
+  navLabel: {
+    color: "#1C1917",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  filterRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  filterPill: {
+    borderColor: "#D9D3CB",
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    backgroundColor: "#FFFFFF",
+  },
+  filterPillActive: {
+    backgroundColor: "#1F6B4A",
+    borderColor: "#1F6B4A",
+  },
+  filterText: {
+    color: "#5D5752",
+    fontSize: 13,
+    textTransform: "capitalize",
+  },
+  filterTextActive: {
+    color: "#FFFFFF",
+  },
+  dateInput: {
+    flexGrow: 1,
+    minWidth: 150,
+  },
+  summaryGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  summaryCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 12,
+    minWidth: 145,
+    flexGrow: 1,
+  },
+  summaryValue: {
+    color: "#1F6B4A",
+    fontSize: 22,
+    fontWeight: "800",
+  },
+  summaryLabel: {
+    color: "#6B6560",
+    fontSize: 13,
   },
 });

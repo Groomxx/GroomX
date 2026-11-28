@@ -1,18 +1,23 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createSessionToken, readSessionToken } from "./authToken.ts";
 import { approveShopApplication, listPendingShopApplications } from "./admin.ts";
+import { getPartnerAnalytics, type AnalyticsPreset } from "./analytics.ts";
 import {
   BookingError,
+  checkInPartnerBooking,
   createBooking,
   getAvailability,
   isBookingRequest,
   isPartnerBookingUpdate,
   listCustomerBookings,
   listPartnerBookings,
+  listPartnerVisitHistory,
+  markPartnerBookingNoShow,
   markPartnerBookingPaid,
   processExpiredBookingApprovals,
   processRazorpayWebhook,
   respondToPartnerBooking,
+  type PartnerVisitStatus,
   updatePartnerBooking,
 } from "./bookings.ts";
 import { findAdmin, findCustomer, findPartner, type LoginBody } from "./login.ts";
@@ -360,6 +365,64 @@ async function handleCustomerBookings(req: IncomingMessage, res: ServerResponse)
   }
 }
 
+async function handlePartnerAnalytics(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  const session = partnerSession(req, res);
+  if (!session) return;
+  if (req.method !== "GET") {
+    send(res, 405, { error: "Use GET to view business analytics." }, { allow: "GET, OPTIONS" });
+    return;
+  }
+  const preset = url.searchParams.get("preset") ?? "30";
+  const validPresets = ["today", "yesterday", "7", "30", "this_month", "last_month", "this_year", "custom"];
+  if (!validPresets.includes(preset)) {
+    send(res, 400, { error: "Choose a valid analytics date range." });
+    return;
+  }
+  try {
+    send(res, 200, await getPartnerAnalytics(session.userId, {
+      shopId: url.searchParams.get("shopId") || undefined,
+      preset: preset as AnalyticsPreset,
+      dateFrom: url.searchParams.get("dateFrom") || undefined,
+      dateTo: url.searchParams.get("dateTo") || undefined,
+    }));
+  } catch (error) {
+    if (error instanceof BookingError) {
+      send(res, error.statusCode, { error: error.message });
+      return;
+    }
+    console.error("Partner analytics could not be loaded:", error);
+    send(res, 500, { error: "Could not load business analytics." });
+  }
+}
+
+async function handlePartnerVisitHistory(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  const session = partnerSession(req, res);
+  if (!session) return;
+  if (req.method !== "GET") {
+    send(res, 405, { error: "Use GET to view appointment history." }, { allow: "GET, OPTIONS" });
+    return;
+  }
+  const status = url.searchParams.get("status") ?? "all";
+  const validStatuses = ["all", "pending", "checked_in", "completed_on_time", "completed_late", "no_show", "cancelled"];
+  if (!validStatuses.includes(status)) {
+    send(res, 400, { error: "Choose a valid appointment status." });
+    return;
+  }
+  try {
+    send(res, 200, await listPartnerVisitHistory(session.userId, {
+      shopId: url.searchParams.get("shopId") || undefined,
+      search: url.searchParams.get("search") || undefined,
+      status: status as PartnerVisitStatus | "all",
+      dateFrom: url.searchParams.get("dateFrom") || undefined,
+      dateTo: url.searchParams.get("dateTo") || undefined,
+      page: Number(url.searchParams.get("page") ?? 1),
+      pageSize: Number(url.searchParams.get("pageSize") ?? 25),
+    }));
+  } catch (error) {
+    sendBookingError(res, error, "Could not load customer visit history.");
+  }
+}
+
 async function handlePartnerBookings(
   req: IncomingMessage,
   res: ServerResponse,
@@ -395,6 +458,10 @@ async function handlePartnerBookings(
     if ("status" in body) {
       if (body.status === "approved" || body.status === "declined") {
         await respondToPartnerBooking(session.userId, bookingId, body.status);
+      } else if (body.status === "checked_in") {
+        await checkInPartnerBooking(session.userId, bookingId);
+      } else if (body.status === "no_show") {
+        await markPartnerBookingNoShow(session.userId, bookingId);
       } else {
         await updatePartnerBooking(session.userId, bookingId, body.status);
       }
@@ -543,6 +610,14 @@ const server = createServer((req, res) => {
   }
   if (path === "/partner/bookings") {
     void handlePartnerBookings(req, res, url);
+    return;
+  }
+  if (path === "/partner/visit-history") {
+    void handlePartnerVisitHistory(req, res, url);
+    return;
+  }
+  if (path === "/partner/analytics") {
+    void handlePartnerAnalytics(req, res, url);
     return;
   }
   const partnerBookingMatch = path.match(/^\/partner\/bookings\/([0-9a-f-]+)$/i);

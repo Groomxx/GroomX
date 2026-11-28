@@ -89,9 +89,106 @@ export type PartnerBooking = {
   platformFeePaise: number;
   platformFeeStatus: string;
   approvalExpiresAt: string | null;
-  status: "pending_payment" | "pending_approval" | "confirmed" | "cancelled" | "completed" | "expired" | "payment_conflict";
+  status: "pending_payment" | "pending_approval" | "confirmed" | "checked_in" | "cancelled" | "completed" | "no_show" | "expired" | "payment_conflict";
   customerName?: string;
   customerPhone?: string;
+};
+
+export type PartnerVisitStatus =
+  | "pending"
+  | "checked_in"
+  | "completed_on_time"
+  | "completed_late"
+  | "no_show"
+  | "cancelled";
+
+export type PartnerVisitRecord = {
+  id: string;
+  shopId: string;
+  shopName: string;
+  customerName: string;
+  customerPhone: string;
+  customerCategory: null;
+  barberName: null;
+  services: { id: string; name: string; minutes: number; price: number }[];
+  scheduledAt: string;
+  endsAt: string;
+  actualArrivalAt: string | null;
+  arrivalDelayMinutes: number | null;
+  completedAt: string | null;
+  markedNoShowAt: string | null;
+  status: PartnerVisitStatus;
+};
+
+export type PartnerVisitHistory = {
+  records: PartnerVisitRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: {
+    total: number;
+    completed: number;
+    onTime: number;
+    late: number;
+    noShows: number;
+    cancelled: number;
+  };
+};
+
+export type AnalyticsPreset =
+  | "today"
+  | "yesterday"
+  | "7"
+  | "30"
+  | "this_month"
+  | "last_month"
+  | "this_year"
+  | "custom";
+
+export type PartnerAnalytics = {
+  shops: PartnerShop[];
+  period: { dateFrom: string; dateTo: string };
+  revenue: {
+    selectedPaise: number;
+    transactions: number;
+    averageTransactionPaise: number;
+    previousPaise: number;
+    changePercent: number | null;
+    todayPaise: number;
+    yesterdayPaise: number;
+    last7Paise: number;
+    last30Paise: number;
+    monthPaise: number;
+    yearPaise: number;
+    trend: { label: string; valuePaise: number }[];
+    methodology: string;
+  };
+  footfall: {
+    selectedVisits: number;
+    uniqueCustomers: number;
+    todayVisits: number;
+    yesterdayVisits: number;
+    last7Visits: number;
+    last30Visits: number;
+    monthVisits: number;
+    yearVisits: number;
+    averageDailyVisits: number;
+    trend: { label: string; value: number }[];
+  };
+  peakHours: {
+    slots: { label: string; visits: number }[];
+    busiest: { label: string; visits: number };
+    least: { label: string; visits: number };
+  };
+  performance: {
+    completed: number;
+    cancelled: number;
+    noShows: number;
+    eligible: number;
+    completionRate: number;
+    noShowRate: number;
+    averageRevenuePerVisitPaise: number;
+  };
 };
 
 type AccountResponse = {
@@ -177,10 +274,52 @@ export function getPartnerBookings(
   );
 }
 
+export function getPartnerVisitHistory(
+  token: string,
+  filters: {
+    shopId?: string;
+    search?: string;
+    status?: PartnerVisitStatus | "all";
+    dateFrom?: string;
+    dateTo?: string;
+    page?: number;
+  },
+): Promise<PartnerVisitHistory> {
+  const params = new URLSearchParams();
+  if (filters.shopId) params.set("shopId", filters.shopId);
+  if (filters.search) params.set("search", filters.search);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.dateFrom) params.set("dateFrom", filters.dateFrom);
+  if (filters.dateTo) params.set("dateTo", filters.dateTo);
+  if (filters.page) params.set("page", String(filters.page));
+  params.set("pageSize", "25");
+  return request<PartnerVisitHistory>(
+    `/partner/visit-history?${params.toString()}`,
+    token,
+  );
+}
+
+export function getPartnerAnalytics(
+  token: string,
+  filters: {
+    shopId?: string;
+    preset: AnalyticsPreset;
+    dateFrom?: string;
+    dateTo?: string;
+  },
+): Promise<PartnerAnalytics> {
+  const params = new URLSearchParams();
+  if (filters.shopId) params.set("shopId", filters.shopId);
+  params.set("preset", filters.preset);
+  if (filters.dateFrom) params.set("dateFrom", filters.dateFrom);
+  if (filters.dateTo) params.set("dateTo", filters.dateTo);
+  return request<PartnerAnalytics>(`/partner/analytics?${params.toString()}`, token);
+}
+
 export function updatePartnerBooking(
   token: string,
   bookingId: string,
-  status: "cancelled" | "completed" | "approved" | "declined",
+  status: "cancelled" | "completed" | "checked_in" | "no_show" | "approved" | "declined",
 ): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(
     `/partner/bookings/${encodeURIComponent(bookingId)}`,

@@ -8,6 +8,7 @@ type AuthMode = "login" | "signup" | "forgot";
 
 type AuthScreenProps = {
   categoryName: string;
+  initialMode?: "login" | "signup";
   onBack: () => void;
   onPartnerPress: () => void;
   onSuccess: (customer: SignedInCustomer, token: string) => void;
@@ -42,9 +43,9 @@ function passwordProblem(password: string, personal: string[]): string {
   return "";
 }
 
-export function AuthScreen({ categoryName, onBack, onPartnerPress, onSuccess }: AuthScreenProps) {
+export function AuthScreen({ categoryName, initialMode = "signup", onBack, onPartnerPress, onSuccess }: AuthScreenProps) {
   const { colors } = useTheme();
-  const [mode, setMode] = useState<AuthMode>("signup");
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [firstName, setFirstName] = useState("");
   const [secondName, setSecondName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -350,13 +351,11 @@ export function AuthScreen({ categoryName, onBack, onPartnerPress, onSuccess }: 
           {signup ? "Already have an account? Log in" : "New here? Sign up"}
         </Text>
       </Pressable>
-      {signup ? (
-        <Pressable onPress={onPartnerPress} style={styles.partnerLink}>
-          <Text style={[styles.partnerLinkText, { color: colors.accent }]}>
-            Own a salon or barbershop? Partner with GroomX
-          </Text>
-        </Pressable>
-      ) : null}
+      <Pressable onPress={onPartnerPress} style={styles.partnerLink}>
+        <Text style={[styles.partnerLinkText, { color: colors.accent }]}>
+          Own a salon or barbershop? Partner with GroomX
+        </Text>
+      </Pressable>
     </Screen>
   );
 }

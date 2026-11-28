@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { PAGE_PADDING, pageWidth } from "./layout";
 import { useTheme } from "./theme";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 
 type ScreenProps = {
   children: ReactNode;
@@ -48,8 +49,9 @@ export function BackLink({ label, onPress }: BackLinkProps) {
   const { colors } = useTheme();
   return (
     <Pressable onPress={onPress} hitSlop={10} style={styles.back}>
+      <MaterialCommunityIcons name="arrow-left" size={18} color={colors.accent} />
       <Text style={[styles.backText, { color: colors.accent }]} numberOfLines={1}>
-        {label}
+        Back · {label}
       </Text>
     </Pressable>
   );
@@ -73,6 +75,9 @@ const styles = StyleSheet.create({
   },
   back: {
     alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
     minHeight: 44,
     justifyContent: "center",
     marginBottom: 8,

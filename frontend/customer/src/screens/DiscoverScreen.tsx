@@ -31,6 +31,7 @@ import { useTheme, type AppColors } from "../ui/theme";
 
 type DiscoverScreenProps = {
   customerName: string | null;
+  onOpenLogin: () => void;
   onOpenAccount: () => void;
   onOpenAdmin: () => void;
   onOpenCategory: (category: Category) => void;
@@ -54,6 +55,7 @@ function useDiscoverStyles() {
 
 export function DiscoverScreen({
   customerName,
+  onOpenLogin,
   onOpenAccount,
   onOpenAdmin,
   onOpenCategory,
@@ -124,6 +126,11 @@ export function DiscoverScreen({
               </View>
             </Pressable>
             <View style={styles.headerActions}>
+              {!customerName ? (
+                <Pressable accessibilityRole="button" onPress={onOpenLogin} style={styles.loginLink}>
+                  <Text style={styles.loginLinkText}>Login</Text>
+                </Pressable>
+              ) : null}
               <Pressable accessibilityRole="button" onPress={onOpenAdmin} style={styles.adminLink}>
                 <Text style={styles.adminLinkText}>Admin</Text>
               </Pressable>
@@ -642,6 +649,17 @@ function createDiscoverStyles(colors: AppColors) {
     color: colors.accent,
     fontSize: 13,
     fontWeight: "700",
+  },
+  loginLink: {
+    borderRadius: 16,
+    backgroundColor: colors.accent,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  loginLinkText: {
+    color: colors.accentText,
+    fontSize: 13,
+    fontWeight: "800",
   },
   identity: {
     flexDirection: "row",

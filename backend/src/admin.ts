@@ -91,7 +91,7 @@ export async function listPendingShopApplications(): Promise<AdminShopApplicatio
 
   const ownerIds = [...new Set(shops.map((shop) => shop.owner_id))];
   const { data: ownerData, error: ownerError } = await supabase
-    .from("users")
+    .from("partner_accounts")
     .select("id, first_name, second_name, last_name, email, phone")
     .in("id", ownerIds);
 

@@ -1,14 +1,19 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { BackLink } from "../../customer/src/ui/Screen";
+import { pageWidth } from "../../customer/src/ui/layout";
 import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
 import {
   approveShopApplication,
@@ -26,6 +31,7 @@ const sessionKey = "groomx-admin-session";
 
 export default function AdminScreen({ onBack }: AdminScreenProps) {
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
   const [token, setToken] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -130,121 +136,132 @@ export default function AdminScreen({ onBack }: AdminScreenProps) {
   const inputStyle = [styles.input, { backgroundColor: colors.card, color: colors.text, borderColor: colors.line }];
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]}>
-      <View style={styles.container}>
-        <Pressable onPress={onBack} style={styles.back}>
-          <Text style={{ color: colors.accent }}>Back to GroomX</Text>
-        </Pressable>
+    <SafeAreaView
+      style={[styles.safe, { backgroundColor: colors.background }]}
+      edges={["top", "bottom"]}
+    >
+      <KeyboardAvoidingView
+        style={styles.keyboardAvoiding}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <View style={[styles.container, { width: pageWidth(width) }]}>
+          <BackLink label="GroomX" onPress={onBack} />
 
-        {restoring ? (
-          <ActivityIndicator color={colors.accent} />
-        ) : token ? (
-          <>
-            <View style={styles.headingRow}>
-              <View style={styles.flex}>
-                <Text style={[styles.title, { color: colors.text }]}>Shop applications</Text>
-                <Text style={[styles.subtitle, { color: colors.muted }]}>
-                  Review pending partner submissions before they go public.
-                </Text>
+          {restoring ? (
+            <ActivityIndicator color={colors.accent} />
+          ) : token ? (
+            <>
+              <View style={styles.headingRow}>
+                <View style={styles.flex}>
+                  <Text style={[styles.title, { color: colors.text }]}>Shop applications</Text>
+                  <Text style={[styles.subtitle, { color: colors.muted }]}>
+                    Review pending partner submissions before they go public.
+                  </Text>
+                </View>
+                <Pressable onPress={() => void refreshApplications()} disabled={loading}>
+                  <Text style={[styles.link, { color: colors.accent }]}>Refresh</Text>
+                </Pressable>
               </View>
-              <Pressable onPress={() => void refreshApplications()} disabled={loading}>
-                <Text style={[styles.link, { color: colors.accent }]}>Refresh</Text>
+              <Pressable onPress={() => void signOut()} style={styles.signOut}>
+                <Text style={[styles.link, { color: colors.accent }]}>Sign out</Text>
+              </Pressable>
+              {error ? <Text style={styles.error}>{error}</Text> : null}
+              {notice ? <Text style={[styles.notice, { color: colors.accent }]}>{notice}</Text> : null}
+              {loading ? <ActivityIndicator color={colors.accent} /> : null}
+              <ScrollView
+                contentContainerStyle={styles.list}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                style={styles.applicationList}
+              >
+                {shops.length === 0 && !loading ? (
+                  <Text style={[styles.empty, { color: colors.muted }]}>There are no pending applications.</Text>
+                ) : null}
+                {shops.map((shop) => (
+                  <View key={shop.id} style={[styles.card, { backgroundColor: colors.card, borderColor: colors.line }]}>
+                    <Text style={[styles.shopName, { color: colors.text }]}>{shop.name}</Text>
+                    <Text style={[styles.detail, { color: colors.muted }]}>
+                      Submitted {new Date(shop.submittedAt).toLocaleDateString()}
+                    </Text>
+                    <Text style={[styles.section, { color: colors.text }]}>Applicant</Text>
+                    <Text style={[styles.detail, { color: colors.muted }]}>
+                      {shop.owner.name} · {shop.owner.email} · {shop.owner.phone}
+                    </Text>
+                    <Text style={[styles.section, { color: colors.text }]}>Shop details</Text>
+                    <Text style={[styles.detail, { color: colors.muted }]}>
+                      {shop.description || "No description"}{"\n"}
+                      {shop.address}, {shop.area}, {shop.city}, {shop.state} {shop.postalCode}{"\n"}
+                      Contact: {shop.phone} · Category: {shop.category}{"\n"}
+                      Starting price: ₹{shop.priceFrom} · Simultaneous bookings: {shop.bookingCapacity}{"\n"}
+                      Location: {shop.latitude}, {shop.longitude}
+                    </Text>
+                    {shop.photoUrl ? (
+                      <Text style={[styles.detail, { color: colors.muted }]}>Photo: {shop.photoUrl}</Text>
+                    ) : null}
+                    <Text style={[styles.section, { color: colors.text }]}>Services</Text>
+                    {shop.services.map((service, index) => (
+                      <Text key={`${shop.id}-service-${index}`} style={[styles.detail, { color: colors.muted }]}>
+                        {service.name} · {service.minutes} min · ₹{service.price} · {service.audiences.join(", ")}
+                      </Text>
+                    ))}
+                    <Text style={[styles.section, { color: colors.text }]}>Opening hours</Text>
+                    {shop.openingHours.map((hours) => (
+                      <Text key={`${shop.id}-${hours.day}`} style={[styles.detail, { color: colors.muted }]}>
+                        {hours.day}: {hours.open ? `${hours.opensAt}–${hours.closesAt}` : "Closed"}
+                      </Text>
+                    ))}
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => void approve(shop)}
+                      disabled={updatingShopId === shop.id}
+                      style={[styles.approveButton, { backgroundColor: colors.accent }, updatingShopId === shop.id && styles.disabled]}
+                    >
+                      <Text style={[styles.approveText, { color: colors.accentText }]}>
+                        {updatingShopId === shop.id ? "Approving..." : "Approve shop"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ))}
+              </ScrollView>
+            </>
+          ) : (
+            <View style={styles.login}>
+              <Text style={[styles.title, { color: colors.text }]}>Admin sign in</Text>
+              <Text style={[styles.subtitle, { color: colors.muted }]}>
+                Admin accounts are created by an authorized database administrator; public admin sign-up is disabled.
+              </Text>
+              <TextInput
+                value={email}
+                onChangeText={setEmail}
+                placeholder="Admin email"
+                placeholderTextColor={colors.muted}
+                autoCapitalize="none"
+                keyboardType="email-address"
+                style={inputStyle}
+              />
+              <TextInput
+                value={password}
+                onChangeText={setPassword}
+                placeholder="Password"
+                placeholderTextColor={colors.muted}
+                secureTextEntry
+                style={inputStyle}
+              />
+              {error ? <Text style={styles.error}>{error}</Text> : null}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void signIn()}
+                disabled={loading}
+                style={[styles.approveButton, { backgroundColor: colors.accent }, loading && styles.disabled]}
+              >
+                <Text style={[styles.approveText, { color: colors.accentText }]}>
+                  {loading ? "Signing in..." : "Sign in"}
+                </Text>
               </Pressable>
             </View>
-            <Pressable onPress={() => void signOut()} style={styles.signOut}>
-              <Text style={[styles.link, { color: colors.accent }]}>Sign out</Text>
-            </Pressable>
-            {error ? <Text style={styles.error}>{error}</Text> : null}
-            {notice ? <Text style={[styles.notice, { color: colors.accent }]}>{notice}</Text> : null}
-            {loading ? <ActivityIndicator color={colors.accent} /> : null}
-            <ScrollView contentContainerStyle={styles.list}>
-              {shops.length === 0 && !loading ? (
-                <Text style={[styles.empty, { color: colors.muted }]}>There are no pending applications.</Text>
-              ) : null}
-              {shops.map((shop) => (
-                <View key={shop.id} style={[styles.card, { backgroundColor: colors.card, borderColor: colors.line }]}>
-                  <Text style={[styles.shopName, { color: colors.text }]}>{shop.name}</Text>
-                  <Text style={[styles.detail, { color: colors.muted }]}>
-                    Submitted {new Date(shop.submittedAt).toLocaleDateString()}
-                  </Text>
-                  <Text style={[styles.section, { color: colors.text }]}>Applicant</Text>
-                  <Text style={[styles.detail, { color: colors.muted }]}>
-                    {shop.owner.name} · {shop.owner.email} · {shop.owner.phone}
-                  </Text>
-                  <Text style={[styles.section, { color: colors.text }]}>Shop details</Text>
-                  <Text style={[styles.detail, { color: colors.muted }]}>
-                    {shop.description || "No description"}{"\n"}
-                    {shop.address}, {shop.area}, {shop.city}, {shop.state} {shop.postalCode}{"\n"}
-                    Contact: {shop.phone} · Category: {shop.category}{"\n"}
-                    Starting price: ₹{shop.priceFrom} · Simultaneous bookings: {shop.bookingCapacity}{"\n"}
-                    Location: {shop.latitude}, {shop.longitude}
-                  </Text>
-                  {shop.photoUrl ? (
-                    <Text style={[styles.detail, { color: colors.muted }]}>Photo: {shop.photoUrl}</Text>
-                  ) : null}
-                  <Text style={[styles.section, { color: colors.text }]}>Services</Text>
-                  {shop.services.map((service, index) => (
-                    <Text key={`${shop.id}-service-${index}`} style={[styles.detail, { color: colors.muted }]}>
-                      {service.name} · {service.minutes} min · ₹{service.price} · {service.audiences.join(", ")}
-                    </Text>
-                  ))}
-                  <Text style={[styles.section, { color: colors.text }]}>Opening hours</Text>
-                  {shop.openingHours.map((hours) => (
-                    <Text key={`${shop.id}-${hours.day}`} style={[styles.detail, { color: colors.muted }]}>
-                      {hours.day}: {hours.open ? `${hours.opensAt}–${hours.closesAt}` : "Closed"}
-                    </Text>
-                  ))}
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => void approve(shop)}
-                    disabled={updatingShopId === shop.id}
-                    style={[styles.approveButton, { backgroundColor: colors.accent }, updatingShopId === shop.id && styles.disabled]}
-                  >
-                    <Text style={[styles.approveText, { color: colors.accentText }]}>
-                      {updatingShopId === shop.id ? "Approving..." : "Approve shop"}
-                    </Text>
-                  </Pressable>
-                </View>
-              ))}
-            </ScrollView>
-          </>
-        ) : (
-          <View style={styles.login}>
-            <Text style={[styles.title, { color: colors.text }]}>Admin sign in</Text>
-            <Text style={[styles.subtitle, { color: colors.muted }]}>
-              Admin accounts are created by an authorized database administrator; public admin sign-up is disabled.
-            </Text>
-            <TextInput
-              value={email}
-              onChangeText={setEmail}
-              placeholder="Admin email"
-              placeholderTextColor={colors.muted}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              style={inputStyle}
-            />
-            <TextInput
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Password"
-              placeholderTextColor={colors.muted}
-              secureTextEntry
-              style={inputStyle}
-            />
-            {error ? <Text style={styles.error}>{error}</Text> : null}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void signIn()}
-              disabled={loading}
-              style={[styles.approveButton, { backgroundColor: colors.accent }, loading && styles.disabled]}
-            >
-              <Text style={[styles.approveText, { color: colors.accentText }]}>
-                {loading ? "Signing in..." : "Sign in"}
-              </Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
+          )}
+        </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -253,14 +270,14 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
   },
+  keyboardAvoiding: {
+    flex: 1,
+  },
   container: {
     flex: 1,
     paddingHorizontal: 20,
-    paddingTop: 8,
-  },
-  back: {
-    alignSelf: "flex-start",
-    paddingVertical: 10,
+    paddingTop: 12,
+    alignSelf: "center",
   },
   headingRow: {
     flexDirection: "row",
@@ -302,6 +319,9 @@ const styles = StyleSheet.create({
   list: {
     gap: 14,
     paddingBottom: 28,
+  },
+  applicationList: {
+    flex: 1,
   },
   card: {
     borderWidth: 1,

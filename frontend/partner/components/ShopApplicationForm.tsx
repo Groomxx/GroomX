@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -20,6 +20,7 @@ import {
   type ServiceAudience,
   type ShopApplicationInput,
 } from "../lib/partner-api";
+import { useTheme, type AppColors } from "../../customer/src/ui/theme";
 
 type ShopApplicationFormProps = {
   shop: ShopApplicationInput;
@@ -62,6 +63,8 @@ export function ShopApplicationForm({
   onTermsAcceptedChange,
   onSubmit,
 }: ShopApplicationFormProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createFormStyles(colors), [colors]);
   const mapRef = useRef<{ animateToRegion: (region: unknown, duration: number) => void } | null>(null);
   const [locationError, setLocationError] = useState("");
   const [termsVisible, setTermsVisible] = useState(false);
@@ -453,33 +456,34 @@ export function ShopApplicationForm({
   );
 }
 
-const styles = StyleSheet.create({
+function createFormStyles(colors: AppColors) {
+  return StyleSheet.create({
   content: {
     gap: 12,
     paddingBottom: 36,
   },
   sectionHeading: {
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 20,
     fontWeight: "800",
     marginTop: 10,
   },
   hint: {
-    color: "#6B6560",
+    color: colors.muted,
     fontSize: 14,
     lineHeight: 20,
   },
   fieldLabel: {
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 15,
     fontWeight: "700",
   },
   input: {
-    backgroundColor: "#FFFFFF",
-    borderColor: "#D9D3CB",
+    backgroundColor: colors.card,
+    borderColor: colors.line,
     borderWidth: 1,
     borderRadius: 12,
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 16,
     minHeight: 50,
     paddingHorizontal: 14,
@@ -495,28 +499,28 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   pill: {
-    borderColor: "#D9D3CB",
+    borderColor: colors.line,
     borderWidth: 1,
     borderRadius: 18,
     paddingHorizontal: 14,
     paddingVertical: 9,
   },
   pillSelected: {
-    backgroundColor: "#1F6B4A",
-    borderColor: "#1F6B4A",
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
   },
   pillText: {
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 14,
     fontWeight: "600",
     textTransform: "capitalize",
   },
   pillTextSelected: {
-    color: "#FFFFFF",
+    color: colors.accentText,
   },
   card: {
-    backgroundColor: "#FFFFFF",
-    borderColor: "#D9D3CB",
+    backgroundColor: colors.card,
+    borderColor: colors.line,
     borderWidth: 1,
     borderRadius: 12,
     padding: 12,
@@ -531,19 +535,19 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   removeLink: {
-    color: "#9B2C2C",
+    color: colors.mode === "dark" ? "#F28B82" : "#9B2C2C",
     fontSize: 14,
     fontWeight: "700",
   },
   addButton: {
     alignSelf: "flex-start",
     borderRadius: 10,
-    backgroundColor: "#E7F3EC",
+    backgroundColor: colors.pressed,
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
   addButtonText: {
-    color: "#1F6B4A",
+    color: colors.accent,
     fontSize: 14,
     fontWeight: "700",
   },
@@ -553,14 +557,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   dayName: {
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 15,
     fontWeight: "700",
   },
   mapButton: {
     alignSelf: "flex-start",
     borderRadius: 10,
-    backgroundColor: "#E7F3EC",
+    backgroundColor: colors.pressed,
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
@@ -579,8 +583,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   termsCard: {
-    backgroundColor: "#FFFFFF",
-    borderColor: "#D9D3CB",
+    backgroundColor: colors.card,
+    borderColor: colors.line,
     borderWidth: 1,
     borderRadius: 12,
     padding: 14,
@@ -591,7 +595,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   readTermsText: {
-    color: "#1F6B4A",
+    color: colors.accent,
     fontSize: 15,
     fontWeight: "700",
     textDecorationLine: "underline",
@@ -609,31 +613,31 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderWidth: 1,
-    borderColor: "#827A72",
+    borderColor: colors.muted,
     borderRadius: 4,
     alignItems: "center",
     justifyContent: "center",
     marginTop: 1,
   },
   checkboxChecked: {
-    backgroundColor: "#1F6B4A",
-    borderColor: "#1F6B4A",
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
   },
   checkboxCheck: {
-    color: "#FFFFFF",
+    color: colors.accentText,
     fontSize: 16,
     lineHeight: 18,
     fontWeight: "800",
   },
   agreementText: {
     flex: 1,
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 14,
     lineHeight: 20,
   },
   termsModal: {
     flex: 1,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.background,
   },
   termsModalHeader: {
     flexDirection: "row",
@@ -643,26 +647,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: "#D9D3CB",
+    borderBottomColor: colors.line,
   },
   termsModalTitleGroup: {
     flex: 1,
     gap: 4,
   },
   termsModalTitle: {
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 19,
     fontWeight: "800",
   },
   termsVersion: {
-    color: "#6B6560",
+    color: colors.muted,
     fontSize: 12,
   },
   closeTermsButton: {
     padding: 8,
   },
   closeTermsText: {
-    color: "#1F6B4A",
+    color: colors.accent,
     fontSize: 15,
     fontWeight: "700",
   },
@@ -674,7 +678,7 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   termsIntro: {
-    color: "#3F3934",
+    color: colors.text,
     fontSize: 15,
     lineHeight: 23,
   },
@@ -682,18 +686,18 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   termsSectionTitle: {
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 16,
     lineHeight: 22,
     fontWeight: "800",
   },
   termsClause: {
-    color: "#3F3934",
+    color: colors.text,
     fontSize: 14,
     lineHeight: 21,
   },
   termsClosing: {
-    color: "#3F3934",
+    color: colors.text,
     fontSize: 14,
     lineHeight: 21,
     paddingBottom: 8,
@@ -702,33 +706,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderTopWidth: 1,
-    borderTopColor: "#D9D3CB",
+    borderTopColor: colors.line,
     gap: 10,
   },
   doneTermsButton: {
     minHeight: 48,
     borderRadius: 12,
-    backgroundColor: "#1F6B4A",
+    backgroundColor: colors.accent,
     alignItems: "center",
     justifyContent: "center",
   },
   doneTermsText: {
-    color: "#FFFFFF",
+    color: colors.accentText,
     fontSize: 15,
     fontWeight: "700",
   },
   error: {
-    color: "#9B2C2C",
+    color: colors.mode === "dark" ? "#F28B82" : "#9B2C2C",
     fontSize: 14,
     lineHeight: 20,
   },
   notice: {
-    color: "#1F6B4A",
+    color: colors.accent,
     fontSize: 14,
     lineHeight: 20,
   },
   submitButton: {
-    backgroundColor: "#1F6B4A",
+    backgroundColor: colors.accent,
     borderRadius: 12,
     minHeight: 52,
     alignItems: "center",
@@ -739,8 +743,9 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   submitButtonText: {
-    color: "#FFFFFF",
+    color: colors.accentText,
     fontSize: 16,
     fontWeight: "700",
   },
-});
+  });
+}

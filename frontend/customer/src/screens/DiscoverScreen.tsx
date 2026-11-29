@@ -31,7 +31,8 @@ import { useTheme, type AppColors } from "../ui/theme";
 
 type DiscoverScreenProps = {
   customerName: string | null;
-  onOpenLogin: () => void;
+  onOpenCustomerLogin: () => void;
+  onOpenPartner: () => void;
   onOpenAccount: () => void;
   onOpenAdmin: () => void;
   onOpenCategory: (category: Category) => void;
@@ -55,7 +56,8 @@ function useDiscoverStyles() {
 
 export function DiscoverScreen({
   customerName,
-  onOpenLogin,
+  onOpenCustomerLogin,
+  onOpenPartner,
   onOpenAccount,
   onOpenAdmin,
   onOpenCategory,
@@ -127,12 +129,21 @@ export function DiscoverScreen({
             </Pressable>
             <View style={styles.headerActions}>
               {!customerName ? (
-                <Pressable accessibilityRole="button" onPress={onOpenLogin} style={styles.loginLink}>
-                  <Text style={styles.loginLinkText}>Login</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={onOpenCustomerLogin}
+                  style={styles.headerActionButton}
+                >
+                  <Text style={styles.headerActionButtonText}>Login</Text>
                 </Pressable>
               ) : null}
-              <Pressable accessibilityRole="button" onPress={onOpenAdmin} style={styles.adminLink}>
-                <Text style={styles.adminLinkText}>Admin</Text>
+              {!customerName ? (
+                <Pressable accessibilityRole="button" onPress={onOpenPartner} style={styles.headerActionButton}>
+                  <Text style={styles.headerActionButtonText}>Partner</Text>
+                </Pressable>
+              ) : null}
+              <Pressable accessibilityRole="button" onPress={onOpenAdmin} style={styles.headerActionButton}>
+                <Text style={styles.headerActionButtonText}>Admin</Text>
               </Pressable>
               <Pressable style={styles.bell} onPress={toggle} hitSlop={8}>
                 <MaterialCommunityIcons
@@ -192,6 +203,25 @@ export function DiscoverScreen({
               shopsLoading={shopsLoading}
             />
           )}
+          {tab === "home" && !searching ? (
+            <View style={styles.aboutFooter}>
+              <View style={styles.aboutFooterHeader}>
+                <View style={styles.aboutIcon}>
+                  <MaterialCommunityIcons name="content-cut" size={21} color={colors.accentText} />
+                </View>
+                <View>
+                  <Text style={styles.aboutEyebrow}>ABOUT US</Text>
+                  <Text style={styles.aboutTitle}>About GroomX</Text>
+                </View>
+              </View>
+              <Text style={styles.aboutText}>
+                GroomX makes it easier to discover local salons and wellness services. Explore shops,
+                compare services, and book a time that works for you.
+              </Text>
+              <View style={styles.aboutDivider} />
+              <Text style={styles.aboutTagline}>GroomX · Your Time. Your Style.</Text>
+            </View>
+          ) : null}
         </ScrollView>
 
         <View style={styles.tabs}>
@@ -628,6 +658,56 @@ function createDiscoverStyles(colors: AppColors) {
     paddingHorizontal: 20,
     paddingBottom: 108,
   },
+  aboutFooter: {
+    backgroundColor: colors.surface,
+    borderColor: colors.line,
+    borderRadius: 18,
+    borderWidth: 1,
+    marginTop: 28,
+    marginBottom: 12,
+    padding: 18,
+  },
+  aboutFooterHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 12,
+    marginBottom: 12,
+  },
+  aboutIcon: {
+    alignItems: "center",
+    backgroundColor: colors.accent,
+    borderRadius: 14,
+    height: 42,
+    justifyContent: "center",
+    width: 42,
+  },
+  aboutEyebrow: {
+    color: colors.accent,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1,
+  },
+  aboutTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: "800",
+    marginTop: 2,
+  },
+  aboutText: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  aboutDivider: {
+    borderTopColor: colors.line,
+    borderTopWidth: 1,
+    marginVertical: 14,
+  },
+  aboutTagline: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: "700",
+  },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -639,27 +719,18 @@ function createDiscoverStyles(colors: AppColors) {
     alignItems: "center",
     gap: 8,
   },
-  adminLink: {
-    borderRadius: 16,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  adminLinkText: {
-    color: colors.accent,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  loginLink: {
-    borderRadius: 16,
+  headerActionButton: {
+    width: 68,
+    height: 32,
+    borderRadius: 14,
     backgroundColor: colors.accent,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  loginLinkText: {
+  headerActionButtonText: {
     color: colors.accentText,
-    fontSize: 13,
-    fontWeight: "800",
+    fontSize: 12,
+    fontWeight: "700",
   },
   identity: {
     flexDirection: "row",

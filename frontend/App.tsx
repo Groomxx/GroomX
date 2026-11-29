@@ -3,7 +3,6 @@ import { StatusBar } from "expo-status-bar";
 import { BackHandler, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
-  categories,
   shops,
   type Category,
   type Service,
@@ -43,8 +42,6 @@ function AppRoot() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [partnerOpen, setPartnerOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
-  const [pendingCategory, setPendingCategory] = useState<Category | null>(null);
-  const [pendingShop, setPendingShop] = useState<Shop | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [selectedShop, setSelectedShop] = useState<Shop | null>(null);
   const [selectedServices, setSelectedServices] = useState<Service[]>([]);
@@ -110,10 +107,6 @@ function AppRoot() {
     setSelectedAudience("men");
     setBookingOpen(false);
     setHeldSlot(null);
-    if (!signedIn) {
-      setPendingCategory(category);
-      return;
-    }
     setSelectedCategory(category);
   }
 
@@ -122,20 +115,6 @@ function AppRoot() {
     setSelectedAudience("men");
     setBookingOpen(false);
     setHeldSlot(null);
-    setSelectedShop(shop);
-  }
-
-  function requestShop(shop: Shop) {
-    setSelectedServices([]);
-    setSelectedAudience("men");
-    setBookingOpen(false);
-    setHeldSlot(null);
-    if (!signedIn) {
-      const category = categories.find((item) => item.id === shop.categories[0]) ?? null;
-      setPendingCategory(category);
-      setPendingShop(shop);
-      return;
-    }
     setSelectedShop(shop);
   }
 
@@ -184,11 +163,6 @@ function AppRoot() {
         setLoginOpen(false);
         return true;
       }
-      if ((pendingCategory || pendingShop) && !signedIn) {
-        setPendingCategory(null);
-        setPendingShop(null);
-        return true;
-      }
       if (bookingOpen) {
         setBookingOpen(false);
         setHeldSlot(null);
@@ -206,7 +180,7 @@ function AppRoot() {
     });
 
     return () => subscription.remove();
-  }, [accountOpen, loginOpen, partnerOpen, adminOpen, pendingCategory, pendingShop, signedIn, bookingOpen, selectedShop, selectedCategory, closeAdmin]);
+  }, [accountOpen, loginOpen, partnerOpen, adminOpen, bookingOpen, selectedShop, selectedCategory, closeAdmin]);
 
   function logout() {
     void deleteSession("groomx-customer-session");
@@ -214,8 +188,6 @@ function AppRoot() {
     setCustomer(null);
     setCustomerToken("");
     setAccountOpen(false);
-    setPendingCategory(null);
-    setPendingShop(null);
     setSelectedCategory(null);
     setSelectedShop(null);
     setSelectedServices([]);
@@ -227,11 +199,12 @@ function AppRoot() {
   let screen = (
     <DiscoverScreen
       customerName={customer?.name ?? null}
-      onOpenLogin={() => setLoginOpen(true)}
+      onOpenCustomerLogin={() => setLoginOpen(true)}
+      onOpenPartner={() => setPartnerOpen(true)}
       onOpenAccount={() => setAccountOpen(true)}
       onOpenAdmin={() => setAdminOpen(true)}
       onOpenCategory={openCategory}
-      onOpenShop={requestShop}
+      onOpenShop={openShop}
       shops={visibleShops}
       shopLoadError={shopLoadError}
       shopsLoading={shopsLoading}
@@ -259,39 +232,12 @@ function AppRoot() {
         categoryName="GroomX"
         initialMode="login"
         onBack={() => setLoginOpen(false)}
-        onPartnerPress={() => {
-          setLoginOpen(false);
-          setPartnerOpen(true);
-        }}
         onSuccess={(next, token) => {
           void setSession("groomx-customer-session", JSON.stringify({ customer: next, token }));
           setSignedIn(true);
           setCustomer(next);
           setCustomerToken(token);
           setLoginOpen(false);
-        }}
-      />
-    );
-  } else if ((pendingCategory || pendingShop) && !signedIn) {
-    screen = (
-      <AuthScreen
-        categoryName={pendingCategory?.name ?? "GroomX"}
-        onBack={() => {
-          setPendingCategory(null);
-          setPendingShop(null);
-        }}
-        onPartnerPress={() => setPartnerOpen(true)}
-        onSuccess={(next, token) => {
-          setSignedIn(true);
-          setCustomer(next);
-          setCustomerToken(token);
-          if (pendingShop) {
-            setSelectedShop(pendingShop);
-          } else if (pendingCategory) {
-            setSelectedCategory(pendingCategory);
-          }
-          setPendingShop(null);
-          setPendingCategory(null);
         }}
       />
     );
@@ -325,6 +271,10 @@ function AppRoot() {
           setSelectedServices(services);
         }}
         onContinueToSlots={() => {
+          if (!signedIn) {
+            setLoginOpen(true);
+            return;
+          }
           setHeldSlot(null);
           setBookingOpen(true);
         }}

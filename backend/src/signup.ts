@@ -74,21 +74,20 @@ function prepareSignup(body: SignupBody): { values?: SignupValues; problem?: str
 
 async function insertAccount(
   body: SignupBody,
-  role: "customer" | "shop_owner",
-): Promise<{ userId: string | null; problem: string | null }> {
+  table: "users" | "partner_accounts",
+): Promise<{ accountId: string | null; problem: string | null }> {
   const prepared = prepareSignup(body);
   if (!prepared.values) {
-    return { userId: null, problem: prepared.problem ?? "Check the signup details." };
+    return { accountId: null, problem: prepared.problem ?? "Check the signup details." };
   }
 
   const values = prepared.values;
   const { data, error } = await supabase
-    .from("users")
+    .from(table)
     .insert({
       email: values.email,
       phone: values.phone,
       password_hash: hashPassword(values.password),
-      role,
       is_verified: false,
       first_name: values.firstName,
       second_name: values.secondName.length > 0 ? values.secondName : null,
@@ -99,23 +98,23 @@ async function insertAccount(
 
   if (error) {
     if (error.code === "23505") {
-      return { userId: null, problem: "An account with this email or mobile number already exists." };
+      return { accountId: null, problem: "An account with this email or mobile number already exists." };
     }
     console.log(`signup save failed: ${error.code ?? ""} ${error.message}`);
-    return { userId: null, problem: "Could not save the account. Check the users table setup, then try again." };
+    return { accountId: null, problem: `Could not save the account. Check the ${table} table setup, then try again.` };
   }
 
-  return { userId: data.id, problem: null };
+  return { accountId: data.id, problem: null };
 }
 
 export async function createUser(
   body: SignupBody,
-): Promise<{ userId: string | null; problem: string | null }> {
-  return insertAccount(body, "customer");
+): Promise<{ accountId: string | null; problem: string | null }> {
+  return insertAccount(body, "users");
 }
 
 export async function createPartnerUser(
   body: SignupBody,
-): Promise<{ userId: string | null; problem: string | null }> {
-  return insertAccount(body, "shop_owner");
+): Promise<{ accountId: string | null; problem: string | null }> {
+  return insertAccount(body, "partner_accounts");
 }

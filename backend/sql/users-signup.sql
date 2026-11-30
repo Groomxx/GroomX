@@ -1,10 +1,10 @@
 -- Paste this into the Supabase SQL editor and run it once.
--- This is safe to run on an existing users table; it does not delete user data.
+-- The users table stores customer accounts only. Existing partner/admin rows are
+-- moved by account-role-separation.sql.
 create table if not exists public.users (
   id uuid primary key default gen_random_uuid(),
   email text not null unique,
   password_hash text not null,
-  role text not null default 'customer',
   is_verified boolean not null default false,
   created_at timestamptz not null default now(),
   phone text not null unique,

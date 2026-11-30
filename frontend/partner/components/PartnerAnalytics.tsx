@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useTheme, type AppColors } from "../../customer/src/ui/theme";
 import {
   getPartnerAnalytics,
   type AnalyticsPreset,
@@ -39,6 +40,8 @@ function TrendChart({
   formatter?: (value: number) => string;
   onTooltip: (text: string) => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createAnalyticsStyles(colors), [colors]);
   const max = Math.max(1, ...values.map((item) => item.value));
   return (
     <View style={styles.chartCard}>
@@ -71,6 +74,8 @@ function TrendChart({
 }
 
 export function PartnerAnalyticsPanel({ token, shops, onBack }: Props) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createAnalyticsStyles(colors), [colors]);
   const [shopId, setShopId] = useState("");
   const [preset, setPreset] = useState<AnalyticsPreset>("30");
   const [dateFrom, setDateFrom] = useState("");
@@ -153,15 +158,15 @@ export function PartnerAnalyticsPanel({ token, shops, onBack }: Props) {
       </View>
       {preset === "custom" ? (
         <View style={styles.filterRow}>
-          <TextInput value={dateFrom} onChangeText={setDateFrom} placeholder="From YYYY-MM-DD" style={styles.dateInput} />
-          <TextInput value={dateTo} onChangeText={setDateTo} placeholder="To YYYY-MM-DD" style={styles.dateInput} />
+          <TextInput value={dateFrom} onChangeText={setDateFrom} placeholder="From YYYY-MM-DD" placeholderTextColor={colors.muted} style={styles.dateInput} />
+          <TextInput value={dateTo} onChangeText={setDateTo} placeholder="To YYYY-MM-DD" placeholderTextColor={colors.muted} style={styles.dateInput} />
           <Pressable onPress={() => void load("custom", shopId)} style={styles.applyButton}>
             <Text style={styles.applyText}>Apply</Text>
           </Pressable>
         </View>
       ) : null}
 
-      {loading ? <ActivityIndicator color="#1F6B4A" /> : null}
+      {loading ? <ActivityIndicator color={colors.accent} /> : null}
       {analytics ? (
         <>
           <Text style={styles.periodLabel}>
@@ -282,37 +287,39 @@ export function PartnerAnalyticsPanel({ token, shops, onBack }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+function createAnalyticsStyles(colors: AppColors) {
+  return StyleSheet.create({
   container: { gap: 12, paddingBottom: 24 },
-  periodLabel: { color: "#6B6560", fontSize: 13 },
+  periodLabel: { color: colors.muted, fontSize: 13 },
   filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  pill: { backgroundColor: "#FFFFFF", borderColor: "#D9D3CB", borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 9 },
-  pillActive: { backgroundColor: "#1F6B4A", borderColor: "#1F6B4A" },
-  pillText: { color: "#5D5752", fontSize: 13 },
-  pillTextActive: { color: "#FFFFFF" },
-  dateInput: { backgroundColor: "#FFFFFF", borderColor: "#D9D3CB", borderWidth: 1, borderRadius: 10, flexGrow: 1, minWidth: 150, minHeight: 44, paddingHorizontal: 12 },
-  applyButton: { backgroundColor: "#1F6B4A", borderRadius: 10, justifyContent: "center", paddingHorizontal: 16 },
-  applyText: { color: "#FFFFFF", fontWeight: "700" },
+  pill: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 9 },
+  pillActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+  pillText: { color: colors.text, fontSize: 13 },
+  pillTextActive: { color: colors.accentText },
+  dateInput: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 10, color: colors.text, flexGrow: 1, minWidth: 150, minHeight: 44, paddingHorizontal: 12 },
+  applyButton: { backgroundColor: colors.accent, borderRadius: 10, justifyContent: "center", paddingHorizontal: 16 },
+  applyText: { color: colors.accentText, fontWeight: "700" },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  card: { backgroundColor: "#FFFFFF", borderRadius: 12, flexGrow: 1, minWidth: 145, padding: 12 },
-  cardValue: { color: "#1F6B4A", fontSize: 20, fontWeight: "800" },
-  cardLabel: { color: "#6B6560", fontSize: 13 },
-  sectionTitle: { color: "#1C1917", fontSize: 18, fontWeight: "800" },
-  note: { color: "#6B6560", fontSize: 12, lineHeight: 18 },
-  chartCard: { backgroundColor: "#FFFFFF", borderRadius: 14, padding: 16, gap: 12 },
+  card: { backgroundColor: colors.card, borderRadius: 12, flexGrow: 1, minWidth: 145, padding: 12 },
+  cardValue: { color: colors.accent, fontSize: 20, fontWeight: "800" },
+  cardLabel: { color: colors.muted, fontSize: 13 },
+  sectionTitle: { color: colors.text, fontSize: 18, fontWeight: "800" },
+  note: { color: colors.muted, fontSize: 12, lineHeight: 18 },
+  chartCard: { backgroundColor: colors.card, borderRadius: 14, padding: 16, gap: 12 },
   chart: { height: 180, flexDirection: "row", alignItems: "flex-end", gap: 4 },
   chartItem: { flex: 1, height: "100%", justifyContent: "flex-end", alignItems: "center", gap: 4 },
   barTrack: { height: 140, width: "80%", justifyContent: "flex-end" },
-  bar: { backgroundColor: "#1F6B4A", borderRadius: 5, width: "100%" },
-  chartLabel: { color: "#6B6560", fontSize: 9, width: "100%", textAlign: "center" },
-  tooltip: { color: "#1F6B4A", fontSize: 13, fontWeight: "700" },
-  muted: { color: "#6B6560", fontSize: 14 },
+  bar: { backgroundColor: colors.accent, borderRadius: 5, width: "100%" },
+  chartLabel: { color: colors.muted, fontSize: 9, width: "100%", textAlign: "center" },
+  tooltip: { color: colors.accent, fontSize: 13, fontWeight: "700" },
+  muted: { color: colors.muted, fontSize: 14 },
   slotRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  slotLabel: { color: "#6B6560", fontSize: 12, width: 100 },
-  slotTrack: { flex: 1, height: 10, backgroundColor: "#EFEAE3", borderRadius: 999, overflow: "hidden", flexDirection: "row" },
-  slotBar: { height: 10, backgroundColor: "#1F6B4A", borderRadius: 999 },
-  slotValue: { color: "#1C1917", fontSize: 12, width: 24, textAlign: "right" },
-  error: { color: "#9B2C2C", fontSize: 14 },
-  backButton: { backgroundColor: "#FFFFFF", borderColor: "#D9D3CB", borderWidth: 1, borderRadius: 12, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  backText: { color: "#1F6B4A", fontWeight: "700" },
-});
+  slotLabel: { color: colors.muted, fontSize: 12, width: 100 },
+  slotTrack: { flex: 1, height: 10, backgroundColor: colors.surface, borderRadius: 999, overflow: "hidden", flexDirection: "row" },
+  slotBar: { height: 10, backgroundColor: colors.accent, borderRadius: 999 },
+  slotValue: { color: colors.text, fontSize: 12, width: 24, textAlign: "right" },
+  error: { color: colors.mode === "dark" ? "#F28B82" : "#9B2C2C", fontSize: 14 },
+  backButton: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 12, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  backText: { color: colors.accent, fontWeight: "700" },
+  });
+}

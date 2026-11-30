@@ -14,7 +14,18 @@ export type LoggedInCustomer = {
   phone: string;
 };
 
-type UserRow = {
+export type CustomerAccountProfile = {
+  id: string;
+  firstName: string;
+  secondName: string | null;
+  lastName: string;
+  email: string;
+  phone: string;
+  isVerified: boolean;
+  createdAt: string;
+};
+
+type AccountRow = {
   first_name: string | null;
   second_name: string | null;
   last_name: string | null;
@@ -36,6 +47,33 @@ export function passwordMatches(password: string, stored: string): boolean {
   return timingSafeEqual(next, saved);
 }
 
+export async function getCustomerAccountProfile(userId: string): Promise<CustomerAccountProfile> {
+  const { data, error } = await supabase
+    .from("users")
+    .select("id, first_name, second_name, last_name, email, phone, is_verified, created_at")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (error) {
+    console.error(`customer account lookup failed: ${error.code ?? ""} ${error.message}`);
+    throw new Error("Could not load customer account details.");
+  }
+  if (!data) {
+    throw new Error("Customer account was not found.");
+  }
+
+  return {
+    id: data.id,
+    firstName: data.first_name,
+    secondName: data.second_name,
+    lastName: data.last_name,
+    email: data.email,
+    phone: data.phone,
+    isVerified: data.is_verified,
+    createdAt: data.created_at,
+  };
+}
+
 export async function findPartner(body: LoginBody): Promise<
   | { partner: LoggedInCustomer; token: string }
   | { error: string }
@@ -48,27 +86,27 @@ export async function findPartner(body: LoginBody): Promise<
   }
 
   let query = supabase
-    .from("users")
-    .select("id, role, first_name, second_name, last_name, email, phone, password_hash");
+    .from("partner_accounts")
+    .select("id, first_name, second_name, last_name, email, phone, password_hash");
   query = email ? query.eq("email", email) : query.eq("phone", phone);
 
   const { data, error } = await query.maybeSingle();
   if (error) {
     console.log(`partner login lookup failed: ${error.code ?? ""} ${error.message}`);
-    return { error: "Could not look up the account. Please try again." };
+    return { error: "Could not look up the partner account. Please try again." };
   }
-  if (!data || data.role !== "shop_owner" || !passwordMatches(password, data.password_hash)) {
+  if (!data || !passwordMatches(password, data.password_hash)) {
     return { error: "The partner email, mobile number, or password is not correct." };
   }
 
-  const row = data as UserRow & { id: string; role: string };
+  const row = data as AccountRow & { id: string };
   return {
     partner: {
       name: displayName(row) || "Partner",
       email: row.email,
       phone: row.phone,
     },
-    token: createSessionToken(row.id, row.role),
+    token: createSessionToken(row.id, "shop_owner"),
   };
 }
 
@@ -83,30 +121,30 @@ export async function findAdmin(body: LoginBody): Promise<
   }
 
   const { data, error } = await supabase
-    .from("users")
-    .select("id, role, first_name, second_name, last_name, email, phone, password_hash")
+    .from("admin_accounts")
+    .select("id, first_name, second_name, last_name, email, phone, password_hash")
     .eq("email", email)
     .maybeSingle();
 
   if (error) {
     console.error(`admin login lookup failed: ${error.code ?? ""} ${error.message}`);
-    return { error: "Could not look up the admin account. Please try again." };
+    return { error: "Could not look up the admin account. Check the admin_accounts table setup, then try again." };
   }
-  if (!data || data.role !== "admin" || !passwordMatches(password, data.password_hash)) {
+  if (!data || !passwordMatches(password, data.password_hash)) {
     return { error: "The admin email or password is not correct." };
   }
 
-  const row = data as UserRow & { id: string; role: string };
+  const row = data as AccountRow & { id: string };
   return {
     admin: {
       name: displayName(row) || "Admin",
       email: row.email,
     },
-    token: createSessionToken(row.id, row.role),
+    token: createSessionToken(row.id, "admin"),
   };
 }
 
-function displayName(row: UserRow): string {
+function displayName(row: AccountRow): string {
   return [row.first_name, row.second_name, row.last_name]
     .map((part) => part?.trim() ?? "")
     .filter((part) => part.length > 0)
@@ -128,18 +166,18 @@ export async function findCustomer(body: LoginBody): Promise<
 
   let query = supabase
     .from("users")
-    .select("id, role, first_name, second_name, last_name, email, phone, password_hash");
+    .select("id, first_name, second_name, last_name, email, phone, password_hash");
   query = email ? query.eq("email", email) : query.eq("phone", phone);
   const { data, error } = await query.maybeSingle();
   if (error) {
     console.log(`login lookup failed: ${error.code ?? ""} ${error.message}`);
     return { error: "Could not look up the account. Run backend/sql/users-login.sql in Supabase, then try again." };
   }
-  const row = data as (UserRow & { id: string; role: string }) | null;
+  const row = data as (AccountRow & { id: string }) | null;
   if (!row) {
     return { error: "No account matches that email or mobile number." };
   }
-  if (row.role !== "customer" || !passwordMatches(password, row.password_hash)) {
+  if (!passwordMatches(password, row.password_hash)) {
     return { error: "That password does not match this account." };
   }
   return {
@@ -148,6 +186,6 @@ export async function findCustomer(body: LoginBody): Promise<
       email: row.email,
       phone: row.phone,
     },
-    token: createSessionToken(row.id, row.role),
+    token: createSessionToken(row.id, "customer"),
   };
 }

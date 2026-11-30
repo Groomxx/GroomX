@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -15,6 +15,7 @@ import { ShopApplicationForm } from "../components/ShopApplicationForm";
 import { PartnerAnalyticsPanel } from "../components/PartnerAnalytics";
 import { PARTNER_TERMS_VERSION } from "../lib/partner-terms";
 import { dummyReviewsForShop } from "../lib/dummy-reviews";
+import { useTheme, type AppColors } from "../../customer/src/ui/theme";
 import {
   getMyShops,
   getPartnerBookings,
@@ -69,6 +70,8 @@ export default function PartnerHomeScreen({
   onBack: () => void;
   onLogout?: () => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createPartnerStyles(colors), [colors]);
   const [mode, setMode] = useState<ScreenMode>("login");
   const [token, setToken] = useState("");
   const [shops, setShops] = useState<PartnerShop[]>([]);
@@ -374,12 +377,42 @@ export default function PartnerHomeScreen({
   }
 
   const inputStyle = [styles.input];
+  const dashboardActions = [
+    {
+      title: "Visit history",
+      description: "Track customer arrivals and visits",
+      icon: "history" as const,
+      onPress: () => void openHistory(),
+    },
+    {
+      title: "Business analytics",
+      description: "Explore revenue and performance",
+      icon: "chart-box-outline" as const,
+      onPress: openAnalytics,
+    },
+    {
+      title: "Add a shop",
+      description: "Create another shop application",
+      icon: "plus-circle-outline" as const,
+      onPress: () => {
+        setShop(createEmptyShop());
+        setTermsAccepted(false);
+        setMode("application");
+      },
+    },
+    {
+      title: "Manage shops",
+      description: "View and update your locations",
+      icon: "storefront-outline" as const,
+      onPress: () => setMode("shops"),
+    },
+  ];
 
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.content}>
         <Pressable onPress={onBack} style={styles.back}>
-          <MaterialCommunityIcons name="arrow-left" size={18} color="#1F6B4A" />
+          <MaterialCommunityIcons name="arrow-left" size={18} color={colors.accent} />
           <Text style={styles.link}>Back to GroomX</Text>
         </Pressable>
         <Text style={styles.brand}>GroomX Partner</Text>
@@ -465,21 +498,61 @@ export default function PartnerHomeScreen({
         ) : null}
 
         {mode === "dashboard" ? (
-          <ScrollView contentContainerStyle={styles.form}>
+          <ScrollView contentContainerStyle={[styles.form, styles.dashboardContent]}>
             {error ? <Text style={styles.error}>{error}</Text> : null}
-            <View style={styles.dashboardNav}>
-              <Text style={styles.navLabel}>Partner Dashboard</Text>
-              <ActionButton title="Customer Visit History" onPress={() => void openHistory()} />
-              <ActionButton title="Business Analytics" onPress={openAnalytics} />
-              <ActionButton title="Add New Shop" onPress={() => { setShop(createEmptyShop()); setTermsAccepted(false); setMode("application"); }} />
-              <ActionButton title="Existing Shops" onPress={() => setMode("shops")} />
-            </View>
-            <View style={styles.summaryGrid}>
-              <View style={styles.summaryCard}>
-                <Text style={styles.summaryValue}>{shops.length}</Text>
-                <Text style={styles.summaryLabel}>Registered shops</Text>
+            <View style={styles.dashboardHero}>
+              <View style={styles.dashboardHeroIcon}>
+                <MaterialCommunityIcons name="view-dashboard-outline" size={26} color={colors.accentText} />
+              </View>
+              <View style={styles.dashboardHeroCopy}>
+                <Text style={styles.dashboardEyebrow}>BUSINESS OVERVIEW</Text>
+                <Text style={styles.dashboardHeroTitle}>Your partner hub</Text>
+                <Text style={styles.dashboardHeroText}>Everything you need to manage your shops, visits, and growth.</Text>
               </View>
             </View>
+
+            <Text style={styles.dashboardSectionTitle}>Manage your business</Text>
+            <View style={styles.dashboardGrid}>
+              {dashboardActions.map((action) => (
+                <Pressable
+                  key={action.title}
+                  accessibilityRole="button"
+                  accessibilityLabel={action.title}
+                  onPress={action.onPress}
+                  style={({ pressed }) => [styles.dashboardTile, pressed && styles.dashboardTilePressed]}
+                >
+                  <View style={styles.dashboardTileTop}>
+                    <View style={styles.dashboardTileIcon}>
+                      <MaterialCommunityIcons name={action.icon} size={22} color={colors.accent} />
+                    </View>
+                    <MaterialCommunityIcons name="arrow-top-right" size={18} color={colors.muted} />
+                  </View>
+                  <View style={styles.dashboardTileCopy}>
+                    <Text style={styles.dashboardTileTitle}>{action.title}</Text>
+                    <Text style={styles.dashboardTileDescription}>{action.description}</Text>
+                  </View>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={styles.dashboardSectionTitle}>Shop status</Text>
+            <View style={styles.dashboardSummaryGrid}>
+              {[
+                { label: "Total shops", value: shops.length, icon: "store-outline" as const },
+                { label: "Verified", value: shops.filter((item) => item.verificationStatus === "verified").length, icon: "check-circle-outline" as const },
+                { label: "In review", value: shops.filter((item) => item.verificationStatus === "pending").length, icon: "clock-outline" as const },
+                { label: "Needs updates", value: shops.filter((item) => item.verificationStatus === "rejected").length, icon: "alert-circle-outline" as const },
+              ].map((item) => (
+                <View key={item.label} style={styles.dashboardSummaryCard}>
+                  <View style={styles.dashboardSummaryIcon}>
+                    <MaterialCommunityIcons name={item.icon} size={18} color={colors.accent} />
+                  </View>
+                  <Text style={styles.dashboardSummaryValue}>{item.value}</Text>
+                  <Text style={styles.dashboardSummaryLabel}>{item.label}</Text>
+                </View>
+              ))}
+            </View>
+
             <Pressable onPress={() => void signOut()}>
               <Text style={styles.link}>Log out</Text>
             </Pressable>
@@ -795,7 +868,7 @@ export default function PartnerHomeScreen({
         ) : null}
 
         {loading && mode !== "login" && mode !== "signup" ? (
-          <ActivityIndicator color="#1F6B4A" />
+          <ActivityIndicator color={colors.accent} />
         ) : null}
       </View>
     </SafeAreaView>
@@ -811,6 +884,8 @@ function ActionButton({
   disabled?: boolean;
   onPress: () => void;
 }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createPartnerStyles(colors), [colors]);
   return (
     <Pressable
       onPress={onPress}
@@ -822,10 +897,11 @@ function ActionButton({
   );
 }
 
-const styles = StyleSheet.create({
+function createPartnerStyles(colors: AppColors) {
+  return StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: "#F7F4EF",
+    backgroundColor: colors.background,
   },
   content: {
     flex: 1,
@@ -839,7 +915,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   brand: {
-    color: "#1F6B4A",
+    color: colors.accent,
     fontSize: 16,
     fontWeight: "800",
     letterSpacing: 0.5,
@@ -852,13 +928,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   heading: {
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 30,
     fontWeight: "800",
     marginTop: 12,
   },
   subtitle: {
-    color: "#6B6560",
+    color: colors.muted,
     fontSize: 16,
     lineHeight: 23,
     marginBottom: 12,
@@ -868,17 +944,17 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   input: {
-    backgroundColor: "#FFFFFF",
-    borderColor: "#D9D3CB",
+    backgroundColor: colors.card,
+    borderColor: colors.line,
     borderWidth: 1,
     borderRadius: 12,
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 16,
     minHeight: 50,
     paddingHorizontal: 14,
   },
   button: {
-    backgroundColor: "#1F6B4A",
+    backgroundColor: colors.accent,
     borderRadius: 12,
     minHeight: 52,
     alignItems: "center",
@@ -889,19 +965,19 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   buttonText: {
-    color: "#FFFFFF",
+    color: colors.accentText,
     fontSize: 16,
     fontWeight: "700",
   },
   link: {
-    color: "#1F6B4A",
+    color: colors.accent,
     fontSize: 15,
     fontWeight: "700",
     paddingVertical: 10,
     textAlign: "center",
   },
   notice: {
-    color: "#1F6B4A",
+    color: colors.accent,
     fontSize: 14,
     lineHeight: 20,
   },
@@ -909,39 +985,39 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   error: {
-    color: "#9B2C2C",
+    color: colors.mode === "dark" ? "#F28B82" : "#9B2C2C",
     fontSize: 14,
     lineHeight: 20,
   },
   shopCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 14,
     padding: 16,
     gap: 5,
   },
   shopName: {
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 18,
     fontWeight: "800",
   },
   shopAddress: {
-    color: "#6B6560",
+    color: colors.muted,
     fontSize: 14,
   },
   status: {
-    color: "#1F6B4A",
+    color: colors.accent,
     fontSize: 14,
     fontWeight: "700",
     textTransform: "capitalize",
   },
   dashboardNav: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 14,
     padding: 12,
     gap: 8,
   },
   navLabel: {
-    color: "#1C1917",
+    color: colors.text,
     fontSize: 14,
     fontWeight: "800",
   },
@@ -951,24 +1027,24 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   filterPill: {
-    borderColor: "#D9D3CB",
+    borderColor: colors.line,
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
   },
   filterPillActive: {
-    backgroundColor: "#1F6B4A",
-    borderColor: "#1F6B4A",
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
   },
   filterText: {
-    color: "#5D5752",
+    color: colors.text,
     fontSize: 13,
     textTransform: "capitalize",
   },
   filterTextActive: {
-    color: "#FFFFFF",
+    color: colors.accentText,
   },
   dateInput: {
     flexGrow: 1,
@@ -980,19 +1056,148 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   summaryCard: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.card,
     borderRadius: 12,
     padding: 12,
     minWidth: 145,
     flexGrow: 1,
   },
   summaryValue: {
-    color: "#1F6B4A",
+    color: colors.accent,
     fontSize: 22,
     fontWeight: "800",
   },
   summaryLabel: {
-    color: "#6B6560",
+    color: colors.muted,
     fontSize: 13,
   },
-});
+  dashboardContent: {
+    gap: 16,
+  },
+  dashboardHero: {
+    alignItems: "center",
+    backgroundColor: colors.surface,
+    borderColor: colors.line,
+    borderWidth: 1,
+    borderRadius: 18,
+    flexDirection: "row",
+    gap: 14,
+    padding: 16,
+  },
+  dashboardHeroIcon: {
+    alignItems: "center",
+    backgroundColor: colors.accent,
+    borderRadius: 16,
+    height: 50,
+    justifyContent: "center",
+    width: 50,
+  },
+  dashboardHeroCopy: {
+    flex: 1,
+    gap: 3,
+  },
+  dashboardEyebrow: {
+    color: colors.accent,
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1,
+  },
+  dashboardHeroTitle: {
+    color: colors.text,
+    fontSize: 19,
+    fontWeight: "800",
+  },
+  dashboardHeroText: {
+    color: colors.muted,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  dashboardSectionTitle: {
+    color: colors.text,
+    fontSize: 17,
+    fontWeight: "800",
+    marginTop: 2,
+  },
+  dashboardGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  dashboardTile: {
+    backgroundColor: colors.card,
+    borderColor: colors.line,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexBasis: "45%",
+    flexGrow: 1,
+    justifyContent: "space-between",
+    minHeight: 140,
+    padding: 14,
+  },
+  dashboardTilePressed: {
+    backgroundColor: colors.pressed,
+  },
+  dashboardTileTop: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  dashboardTileIcon: {
+    alignItems: "center",
+    backgroundColor: colors.surface,
+    borderRadius: 13,
+    height: 42,
+    justifyContent: "center",
+    width: 42,
+  },
+  dashboardTileCopy: {
+    gap: 4,
+    marginTop: 16,
+  },
+  dashboardTileTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  dashboardTileDescription: {
+    color: colors.muted,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  dashboardSummaryGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  dashboardSummaryCard: {
+    alignItems: "flex-start",
+    backgroundColor: colors.card,
+    borderColor: colors.line,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexBasis: "45%",
+    flexGrow: 1,
+    minHeight: 108,
+    padding: 12,
+  },
+  dashboardSummaryIcon: {
+    alignItems: "center",
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    height: 30,
+    justifyContent: "center",
+    marginBottom: 8,
+    width: 30,
+  },
+  dashboardSummaryValue: {
+    color: colors.text,
+    fontSize: 21,
+    fontWeight: "800",
+  },
+  dashboardSummaryLabel: {
+    color: colors.muted,
+    fontSize: 11,
+    marginTop: 1,
+  },
+  });
+}

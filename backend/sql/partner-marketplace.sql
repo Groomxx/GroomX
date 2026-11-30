@@ -1,8 +1,9 @@
--- Run after users-signup.sql. Re-run to add the partner terms-acceptance fields.
+-- Run after users-signup.sql and account-role-separation.sql.
+-- Re-run to add the partner terms-acceptance fields.
 -- Partner listings stay private until verified.
 create table if not exists public.partner_shops (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null references public.users(id) on delete cascade,
+  owner_id uuid not null references public.partner_accounts(id) on delete cascade,
   name text not null,
   description text not null default '',
   phone text not null,

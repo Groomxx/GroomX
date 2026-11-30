@@ -8,6 +8,17 @@ export type SignedInCustomer = {
   phone: string;
 };
 
+export type CustomerAccountProfile = {
+  id: string;
+  firstName: string;
+  secondName: string | null;
+  lastName: string;
+  email: string;
+  phone: string;
+  isVerified: boolean;
+  createdAt: string;
+};
+
 export type CustomerSession = {
   customer: SignedInCustomer;
   token: string;
@@ -21,6 +32,24 @@ export type SignupInput = {
   email: string;
   password: string;
 };
+
+export async function getCustomerAccountProfile(token: string): Promise<CustomerAccountProfile> {
+  if (!API_URL) {
+    throw new Error("Set EXPO_PUBLIC_API_URL to the deployed GroomX API address.");
+  }
+
+  const response = await fetch(`${API_URL.replace(/\/+$/, "")}/customer/account`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  const payload = (await response.json()) as {
+    error?: string;
+    account?: CustomerAccountProfile;
+  };
+  if (!response.ok || !payload.account) {
+    throw new Error(payload.error ?? "Could not load customer account details.");
+  }
+  return payload.account;
+}
 
 export async function loginAccount(input: {
   email: string;

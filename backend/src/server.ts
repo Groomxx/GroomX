@@ -20,7 +20,13 @@ import {
   type PartnerVisitStatus,
   updatePartnerBooking,
 } from "./bookings.ts";
-import { findAdmin, findCustomer, findPartner, type LoginBody } from "./login.ts";
+import {
+  findAdmin,
+  findCustomer,
+  findPartner,
+  getCustomerAccountProfile,
+  type LoginBody,
+} from "./login.ts";
 import {
   createShopApplication,
   listOwnerShops,
@@ -177,12 +183,12 @@ async function handleSignup(req: IncomingMessage, res: ServerResponse): Promise<
 
   try {
     const result = await createUser(body);
-    if (result.problem || !result.userId) {
+    if (result.problem || !result.accountId) {
       send(res, 400, { error: result.problem ?? "Could not create the customer account." });
       return;
     }
     send(res, 201, {
-      token: createSessionToken(result.userId, "customer"),
+      token: createSessionToken(result.accountId, "customer"),
       customer: {
         name: [body.firstName, body.secondName, body.lastName].filter(Boolean).join(" "),
         email: body.email?.trim().toLowerCase() ?? "",
@@ -222,13 +228,13 @@ async function handlePartnerSignup(req: IncomingMessage, res: ServerResponse): P
 
   try {
     const result = await createPartnerUser(body);
-    if (result.problem || !result.userId) {
+    if (result.problem || !result.accountId) {
       send(res, 400, { error: result.problem ?? "Could not create the partner account." });
       return;
     }
 
     send(res, 201, {
-      token: createSessionToken(result.userId, "shop_owner"),
+      token: createSessionToken(result.accountId, "shop_owner"),
       partner: {
         name: [body.firstName, body.secondName, body.lastName].filter(Boolean).join(" "),
         email: body.email?.trim().toLowerCase() ?? "",
@@ -310,6 +316,24 @@ function customerSession(req: IncomingMessage, res: ServerResponse) {
     return null;
   }
   return session;
+}
+
+async function handleCustomerAccount(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const session = customerSession(req, res);
+  if (!session) {
+    return;
+  }
+  if (req.method !== "GET") {
+    send(res, 405, { error: "Use GET for this endpoint." }, { allow: "GET, OPTIONS" });
+    return;
+  }
+
+  try {
+    send(res, 200, { account: await getCustomerAccountProfile(session.userId) });
+  } catch (error) {
+    console.error("Customer account details could not be loaded:", error);
+    send(res, 500, { error: error instanceof Error ? error.message : "Could not load customer account details." });
+  }
 }
 
 function sendBookingError(res: ServerResponse, error: unknown, fallback: string): void {
@@ -602,6 +626,10 @@ const server = createServer((req, res) => {
   }
   if (path === "/availability" && req.method === "GET") {
     void handleAvailability(url, res);
+    return;
+  }
+  if (path === "/customer/account") {
+    void handleCustomerAccount(req, res);
     return;
   }
   if (path === "/bookings") {

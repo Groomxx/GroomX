@@ -403,7 +403,7 @@ export async function createBooking(
   const shop = await getVerifiedShop(input.shopId);
   const customerResult = await supabase
     .from("users")
-    .select("role, first_name, second_name, last_name, email, phone")
+    .select("first_name, second_name, last_name, email, phone")
     .eq("id", customerId)
     .maybeSingle();
   if (customerResult.error) {
@@ -411,7 +411,7 @@ export async function createBooking(
     throw new BookingError("Could not load your account details.", 500);
   }
   const customer = customerResult.data;
-  if (!customer || customer.role !== "customer") {
+  if (!customer) {
     throw new BookingError("Sign in with a customer account to book.", 401);
   }
 

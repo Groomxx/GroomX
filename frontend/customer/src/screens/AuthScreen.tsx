@@ -10,7 +10,6 @@ type AuthScreenProps = {
   categoryName: string;
   initialMode?: "login" | "signup";
   onBack: () => void;
-  onPartnerPress: () => void;
   onSuccess: (customer: SignedInCustomer, token: string) => void;
 };
 
@@ -43,7 +42,7 @@ function passwordProblem(password: string, personal: string[]): string {
   return "";
 }
 
-export function AuthScreen({ categoryName, initialMode = "signup", onBack, onPartnerPress, onSuccess }: AuthScreenProps) {
+export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuccess }: AuthScreenProps) {
   const { colors } = useTheme();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [firstName, setFirstName] = useState("");
@@ -351,11 +350,6 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onPar
           {signup ? "Already have an account? Log in" : "New here? Sign up"}
         </Text>
       </Pressable>
-      <Pressable onPress={onPartnerPress} style={styles.partnerLink}>
-        <Text style={[styles.partnerLinkText, { color: colors.accent }]}>
-          Own a salon or barbershop? Partner with GroomX
-        </Text>
-      </Pressable>
     </Screen>
   );
 }
@@ -435,15 +429,5 @@ const styles = StyleSheet.create({
   switchText: {
     fontSize: 15,
     fontWeight: "600",
-  },
-  partnerLink: {
-    alignItems: "center",
-    paddingVertical: 12,
-    marginTop: 4,
-  },
-  partnerLinkText: {
-    fontSize: 15,
-    fontWeight: "700",
-    textAlign: "center",
   },
 });

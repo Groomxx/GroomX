@@ -1,9 +1,9 @@
--- Run after booking-platform-approval.sql.
+-- Run after booking-platform-approval.sql and account-role-separation.sql.
 alter table public.bookings
   add column if not exists actual_arrival_at timestamptz,
   add column if not exists completed_at timestamptz,
   add column if not exists marked_no_show_at timestamptz,
-  add column if not exists marked_no_show_by uuid references public.users(id);
+  add column if not exists marked_no_show_by uuid references public.partner_accounts(id);
 
 create index if not exists bookings_visit_history_idx
   on public.bookings(shop_id, starts_at desc, booking_status);

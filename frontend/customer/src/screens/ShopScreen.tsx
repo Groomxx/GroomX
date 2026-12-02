@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Image, Linking, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { shopPhotos } from "../data/home";
 import { formatRupees, type Service, type ServiceAudience, type Shop } from "../data/shops";
 import { ShopReviewsModal } from "../components/ShopReviewsModal";
@@ -33,16 +33,7 @@ export function ShopScreen({
   onContinueToSlots,
 }: ShopScreenProps) {
   const { colors } = useTheme();
-  const { height } = useWindowDimensions();
   const [reviewsOpen, setReviewsOpen] = useState(false);
-  const coordinates =
-    typeof shop.latitude === "number" &&
-    Number.isFinite(shop.latitude) &&
-    typeof shop.longitude === "number" &&
-    Number.isFinite(shop.longitude)
-      ? { latitude: shop.latitude, longitude: shop.longitude }
-      : null;
-  const mapHeight = Math.max(260, Math.min(440, Math.round(height * 0.45)));
   const address = [shop.address, shop.area, shop.city, shop.state, shop.postalCode]
     .filter(Boolean)
     .join(", ");
@@ -57,24 +48,6 @@ export function ShopScreen({
       ? selectedServices.filter((selected) => selected.id !== service.id)
       : [...selectedServices, service];
     onSelectServices(updatedServices);
-  }
-
-  async function openDirections() {
-    const destination = coordinates
-      ? `${coordinates.latitude},${coordinates.longitude}`
-      : address;
-    if (!destination) {
-      Alert.alert("Location unavailable", "This shop has not added an address yet.");
-      return;
-    }
-
-    try {
-      await Linking.openURL(
-        `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`,
-      );
-    } catch {
-      Alert.alert("Could not open directions", "Try opening Google Maps on your phone.");
-    }
   }
 
   return (
@@ -92,10 +65,12 @@ export function ShopScreen({
       )}
 
       <Text style={[styles.name, { color: colors.text }]}>{shop.name}</Text>
-      <Pressable onPress={() => void openDirections()} style={styles.addressLink}>
+      <View style={styles.addressLink}>
         <Text style={[styles.area, { color: colors.muted }]}>{address || shop.area}</Text>
-        <Text style={[styles.directions, { color: colors.accent }]}>Tap for directions</Text>
-      </Pressable>
+        <Text style={[styles.directions, { color: colors.muted }]}>
+          Map preview and directions are temporarily unavailable.
+        </Text>
+      </View>
       {shop.description ? (
         <Text style={[styles.description, { color: colors.muted }]}>{shop.description}</Text>
       ) : null}
@@ -120,45 +95,6 @@ export function ShopScreen({
           {shop.reviews > 0 ? `${shop.reviews} reviews` : "No reviews yet"}
         </Text>
         <Text style={[styles.ratingChevron, { color: colors.muted }]}>›</Text>
-      </Pressable>
-
-      <Text style={[styles.section, { color: colors.text }]}>Shop location</Text>
-      <View style={[styles.mapFrame, { height: mapHeight, backgroundColor: colors.surface }]}>
-        {coordinates && Platform.OS !== "web" ? (
-          (() => {
-            const nativeMaps = require("react-native-maps");
-            const MapView = nativeMaps.default;
-            const Marker = nativeMaps.Marker;
-            return (
-              <MapView
-                initialRegion={{
-                  latitude: coordinates.latitude,
-                  longitude: coordinates.longitude,
-                  latitudeDelta: 0.012,
-                  longitudeDelta: 0.012,
-                }}
-                style={styles.map}
-              >
-                <Marker coordinate={coordinates} title={shop.name} description={address} />
-              </MapView>
-            );
-          })()
-        ) : coordinates ? (
-          <View style={styles.mapFallback}>
-            <Text style={[styles.mapFallbackText, { color: colors.muted }]}>
-              The interactive map is available in the mobile app. Tap the address above for directions.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.mapFallback}>
-            <Text style={[styles.mapFallbackText, { color: colors.muted }]}>
-              This demo shop has no map pin yet. Tap the address above to search for it in Maps.
-            </Text>
-          </View>
-        )}
-      </View>
-      <Pressable onPress={() => void openDirections()} style={styles.directionButton}>
-        <Text style={[styles.directionButtonText, { color: colors.accent }]}>Get directions</Text>
       </Pressable>
 
       <Text style={[styles.section, { color: colors.text }]}>Services</Text>
@@ -331,33 +267,6 @@ const styles = StyleSheet.create({
   },
   audienceText: {
     fontSize: 14,
-    fontWeight: "700",
-  },
-  mapFrame: {
-    width: "100%",
-    overflow: "hidden",
-    borderRadius: 16,
-  },
-  map: {
-    flex: 1,
-  },
-  mapFallback: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 20,
-  },
-  mapFallbackText: {
-    fontSize: 15,
-    lineHeight: 21,
-    textAlign: "center",
-  },
-  directionButton: {
-    alignSelf: "flex-start",
-    paddingVertical: 12,
-  },
-  directionButtonText: {
-    fontSize: 15,
     fontWeight: "700",
   },
   list: {

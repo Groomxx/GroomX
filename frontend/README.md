@@ -52,6 +52,40 @@ production builds. Production currently produces an Android App Bundle (`.aab`)
 for Play Store submission; the preview profile is the APK profile. Web hosting
 and backend deployment are separate and are not configured by the Android build.
 
+## Expo Updates
+
+The preview and production EAS builds use separate update channels. Updates are
+checked and downloaded when the app starts; a downloaded update is applied on a
+subsequent normal app launch, not by forcing a reload during an active session.
+The embedded app bundle remains available if an update cannot be loaded.
+
+Build and install an internal Android preview before publishing preview updates:
+
+```sh
+npx eas-cli@latest build --platform android --profile preview
+npx eas-cli@latest update --channel preview --environment preview --message "Describe the preview"
+```
+
+Test the installed preview APK on a physical Android device: open the app with
+network access, then fully close and reopen it to load the downloaded update.
+The EAS `preview` environment must have the intended `EXPO_PUBLIC_API_URL`.
+
+For production, build and submit the OTA-enabled AAB to Google Play first:
+
+```sh
+npx eas-cli@latest build --platform android --profile production
+npx eas-cli@latest update --channel production --environment production --message "Describe the update"
+```
+
+The EAS version source is local: increment `android.versionCode` for each
+Android store build, and change `expo.version` when a native change needs a new
+runtime version.
+
+Only JavaScript and compatible bundled asset changes can use OTA. Changes to
+native dependencies, native app configuration (such as permissions or plugin
+configuration), or other native code require a new Android build and Play Store
+submission. Verify preview behavior before publishing any production update.
+
 Embedded maps are temporarily disabled while the Android startup issue is
 investigated. Partner shop coordinates can still be set using the phone's
 location permission. Real shop, login, and booking features also require a

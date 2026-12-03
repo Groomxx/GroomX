@@ -122,7 +122,7 @@ export function DiscoverScreen({
               </View>
               <View>
                 <Text style={styles.welcome}>
-                  {customerName ? "Welcome back" : "Welcome to GroomX"}
+                  {customerName ? "Welcome back" : "GroomX welcomes you"}
                 </Text>
                 <Text style={styles.guest}>{customerName ?? "Guest User"}</Text>
               </View>

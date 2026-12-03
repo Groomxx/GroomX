@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { StatusBar } from "expo-status-bar";
 import { BackHandler, StyleSheet, View } from "react-native";
+import * as Updates from "expo-updates";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
   shops,
@@ -51,6 +52,27 @@ function AppRoot() {
   const [partnerShops, setPartnerShops] = useState<Shop[]>([]);
   const [shopLoadError, setShopLoadError] = useState("");
   const [shopsLoading, setShopsLoading] = useState(true);
+
+  useEffect(() => {
+    if (!Updates.isEnabled) return;
+
+    let active = true;
+    async function downloadAvailableUpdate() {
+      try {
+        const result = await Updates.checkForUpdateAsync();
+        if (active && result.isAvailable) {
+          await Updates.fetchUpdateAsync();
+        }
+      } catch (error) {
+        console.warn("Could not check for or download an app update.", error);
+      }
+    }
+
+    void downloadAvailableUpdate();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;

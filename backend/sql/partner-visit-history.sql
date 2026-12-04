@@ -43,6 +43,8 @@ $$;
 
 alter table public.bookings
   add constraint bookings_visit_payment_status_check check (
-    (payment_method = 'pay_at_shop' and booking_status in ('confirmed', 'checked_in', 'cancelled', 'completed', 'no_show') and payment_status in ('unpaid', 'paid', 'refund_required'))
+    (payment_method = 'pay_at_shop'
+      and booking_status in ('pending_payment', 'pending_approval', 'confirmed', 'checked_in', 'cancelled', 'completed', 'no_show')
+      and payment_status in ('unpaid', 'paid', 'refund_required', 'refunded'))
     or (payment_method = 'razorpay' and booking_status in ('pending_payment', 'confirmed', 'checked_in', 'cancelled', 'completed', 'no_show', 'expired', 'payment_conflict', 'pending_approval') and payment_status in ('paid', 'failed', 'refund_required', 'refunded', 'pending'))
   );

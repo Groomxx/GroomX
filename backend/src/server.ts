@@ -44,7 +44,7 @@ import {
 } from "./partner.ts";
 import { createPartnerUser, createUser, type SignupBody } from "./signup.ts";
 
-const port = 3000;
+const port = Number(process.env.PORT ?? 3000);
 const maxBodyBytes = 1024 * 1024;
 
 class PayloadTooLargeError extends Error {}

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -7,7 +7,6 @@ import {
   Text,
   TextInput,
   View,
-  Platform,
 } from "react-native";
 import * as Location from "expo-location";
 import {
@@ -38,20 +37,8 @@ type ShopLocation = {
   longitude: number;
 };
 
-type MapCoordinateEvent = {
-  nativeEvent: {
-    coordinate: ShopLocation;
-  };
-};
-
 const categories = ["haircut", "beard", "spa", "massage"] as const;
 const audiences: ServiceAudience[] = ["men", "women", "children"];
-const defaultRegion = {
-  latitude: 22.5937,
-  longitude: 78.9629,
-  latitudeDelta: 25,
-  longitudeDelta: 25,
-};
 
 export function ShopApplicationForm({
   shop,
@@ -65,7 +52,6 @@ export function ShopApplicationForm({
 }: ShopApplicationFormProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createFormStyles(colors), [colors]);
-  const mapRef = useRef<{ animateToRegion: (region: unknown, duration: number) => void } | null>(null);
   const [locationError, setLocationError] = useState("");
   const [termsVisible, setTermsVisible] = useState(false);
   const [termsRead, setTermsRead] = useState(false);
@@ -135,7 +121,7 @@ export function ShopApplicationForm({
     try {
       const permission = await Location.requestForegroundPermissionsAsync();
       if (permission.status !== "granted") {
-        setLocationError("Location access was not allowed. You can still tap the map to pin your shop.");
+        setLocationError("Location access was not allowed. Allow location permission to save shop coordinates.");
         return;
       }
 
@@ -147,10 +133,6 @@ export function ShopApplicationForm({
         longitude: current.coords.longitude,
       };
       chooseLocation(nextLocation);
-      mapRef.current?.animateToRegion(
-        { ...nextLocation, latitudeDelta: 0.01, longitudeDelta: 0.01 },
-        500,
-      );
     } catch (reason) {
       setLocationError(reason instanceof Error ? reason.message : "Could not read the device location.");
     }
@@ -304,46 +286,14 @@ export function ShopApplicationForm({
       ))}
 
       <Text style={styles.sectionHeading}>Shop location</Text>
-      <Text style={styles.hint}>Tap the map to place the pin, or use the phone location.</Text>
-      <Pressable onPress={() => void requestCurrentLocation()} style={styles.mapButton}>
+      <Text style={styles.hint}>Map pin selection is temporarily unavailable. Use the phone location to save shop coordinates.</Text>
+      <Pressable onPress={() => void requestCurrentLocation()} style={styles.locationButton}>
         <Text style={styles.addButtonText}>Use phone location</Text>
       </Pressable>
-      <View style={styles.mapFrame}>
-        {Platform.OS === "web" ? (
-          <View style={styles.mapFallback}>
-            <Text style={styles.hint}>
-              Map picking is available in the mobile app.
-            </Text>
-          </View>
-        ) : (
-          (() => {
-            const nativeMaps = require("react-native-maps");
-            const MapView = nativeMaps.default;
-            const Marker = nativeMaps.Marker;
-            return (
-              <MapView
-                ref={mapRef}
-                initialRegion={defaultRegion}
-                onPress={(event: MapCoordinateEvent) => chooseLocation(event.nativeEvent.coordinate)}
-                style={styles.map}
-              >
-                {location ? (
-                  <Marker
-                    coordinate={location}
-                    draggable
-                    onDragEnd={(event: MapCoordinateEvent) => chooseLocation(event.nativeEvent.coordinate)}
-                    title="Shop location"
-                  />
-                ) : null}
-              </MapView>
-            );
-          })()
-        )}
-      </View>
       <Text style={styles.hint}>
         {location
           ? `Latitude: ${shop.latitude} · Longitude: ${shop.longitude}`
-          : "No pin selected yet"}
+          : "No coordinates saved yet"}
       </Text>
 
       {locationError ? <Text style={styles.error}>{locationError}</Text> : null}
@@ -561,26 +511,12 @@ function createFormStyles(colors: AppColors) {
     fontSize: 15,
     fontWeight: "700",
   },
-  mapButton: {
+  locationButton: {
     alignSelf: "flex-start",
     borderRadius: 10,
     backgroundColor: colors.pressed,
     paddingHorizontal: 14,
     paddingVertical: 10,
-  },
-  mapFrame: {
-    height: 240,
-    overflow: "hidden",
-    borderRadius: 12,
-  },
-  mapFallback: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 20,
-  },
-  map: {
-    flex: 1,
   },
   termsCard: {
     backgroundColor: colors.card,

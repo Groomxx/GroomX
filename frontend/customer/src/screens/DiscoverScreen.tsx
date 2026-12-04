@@ -215,8 +215,7 @@ export function DiscoverScreen({
                 </View>
               </View>
               <Text style={styles.aboutText}>
-                GroomX makes it easier to discover local salons and wellness services. Explore shops,
-                compare services, and book a time that works for you.
+                jitu bhaiya.
               </Text>
               <View style={styles.aboutDivider} />
               <Text style={styles.aboutTagline}>GroomX · Your Time. Your Style.</Text>

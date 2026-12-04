@@ -36,6 +36,42 @@ export type AdminShopApplication = {
   }[];
 };
 
+export type AdminDashboardSummary = {
+  customers: number;
+  partners: number;
+  businesses: number;
+  pendingBusinesses: number;
+  verifiedBusinesses: number;
+  rejectedBusinesses: number;
+};
+
+export type AdminAccount = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  createdAt: string;
+};
+
+export type AdminBusiness = {
+  id: string;
+  name: string;
+  city: string;
+  state: string;
+  status: "pending" | "verified" | "rejected";
+  createdAt: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+};
+
+export type AdminDirectoryPage<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
 type AdminSession = {
   token: string;
   admin: {
@@ -97,6 +133,31 @@ export function getPendingShopApplications(
   token: string,
 ): Promise<{ shops: AdminShopApplication[] }> {
   return request<{ shops: AdminShopApplication[] }>("/admin/shops", token);
+}
+
+export function getAdminDashboardSummary(token: string): Promise<AdminDashboardSummary> {
+  return request<AdminDashboardSummary>("/admin/dashboard", token);
+}
+
+export function getAdminCustomers(
+  token: string,
+  page: number,
+): Promise<AdminDirectoryPage<AdminAccount>> {
+  return request<AdminDirectoryPage<AdminAccount>>(`/admin/customers?page=${page}`, token);
+}
+
+export function getAdminPartners(
+  token: string,
+  page: number,
+): Promise<AdminDirectoryPage<AdminAccount>> {
+  return request<AdminDirectoryPage<AdminAccount>>(`/admin/partners?page=${page}`, token);
+}
+
+export function getAdminBusinesses(
+  token: string,
+  page: number,
+): Promise<AdminDirectoryPage<AdminBusiness>> {
+  return request<AdminDirectoryPage<AdminBusiness>>(`/admin/businesses?page=${page}`, token);
 }
 
 export function approveShopApplication(token: string, shopId: string): Promise<{ ok: boolean }> {

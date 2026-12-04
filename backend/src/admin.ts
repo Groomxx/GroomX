@@ -45,6 +45,63 @@ type OwnerRow = {
   phone: string;
 };
 
+export type AdminDashboardSummary = {
+  customers: number;
+  partners: number;
+  businesses: number;
+  pendingBusinesses: number;
+  verifiedBusinesses: number;
+  rejectedBusinesses: number;
+};
+
+export type AdminDirectoryPage<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+type AdminAccountRow = {
+  id: string;
+  first_name: string;
+  second_name: string | null;
+  last_name: string;
+  email: string;
+  phone: string;
+  created_at: string;
+};
+
+export type AdminAccount = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  createdAt: string;
+};
+
+type AdminBusinessRow = {
+  id: string;
+  owner_id: string;
+  name: string;
+  category: string;
+  city: string;
+  state: string;
+  verification_status: "pending" | "verified" | "rejected";
+  created_at: string;
+};
+
+export type AdminBusiness = {
+  id: string;
+  name: string;
+  city: string;
+  state: string;
+  status: "pending" | "verified" | "rejected";
+  createdAt: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+};
+
 export type AdminShopApplication = {
   id: string;
   name: string;
@@ -70,6 +127,175 @@ export type AdminShopApplication = {
     phone: string;
   };
 };
+
+export async function getAdminDashboardSummary(): Promise<AdminDashboardSummary> {
+  const [customers, partners, businesses, pendingBusinesses, verifiedBusinesses, rejectedBusinesses] =
+    await Promise.all([
+      supabase.from("users").select("id", { count: "exact", head: true }),
+      supabase.from("partner_accounts").select("id", { count: "exact", head: true }),
+      supabase.from("partner_shops").select("id", { count: "exact", head: true }),
+      supabase
+        .from("partner_shops")
+        .select("id", { count: "exact", head: true })
+        .eq("verification_status", "pending"),
+      supabase
+        .from("partner_shops")
+        .select("id", { count: "exact", head: true })
+        .eq("verification_status", "verified"),
+      supabase
+        .from("partner_shops")
+        .select("id", { count: "exact", head: true })
+        .eq("verification_status", "rejected"),
+    ]);
+
+  const result = [
+    customers,
+    partners,
+    businesses,
+    pendingBusinesses,
+    verifiedBusinesses,
+    rejectedBusinesses,
+  ].find((item) => item.error);
+  if (result?.error) {
+    throw new Error(`Could not load admin dashboard totals: ${result.error.message}`);
+  }
+
+  return {
+    customers: customers.count ?? 0,
+    partners: partners.count ?? 0,
+    businesses: businesses.count ?? 0,
+    pendingBusinesses: pendingBusinesses.count ?? 0,
+    verifiedBusinesses: verifiedBusinesses.count ?? 0,
+    rejectedBusinesses: rejectedBusinesses.count ?? 0,
+  };
+}
+
+function accountName(row: AdminAccountRow): string {
+  return [row.first_name, row.second_name, row.last_name]
+    .map((part) => part?.trim() ?? "")
+    .filter(Boolean)
+    .join(" ");
+}
+
+function accountPage(
+  rows: AdminAccountRow[],
+  total: number,
+  page: number,
+  pageSize: number,
+): AdminDirectoryPage<AdminAccount> {
+  return {
+    items: rows.map((row) => ({
+      id: row.id,
+      name: accountName(row) || "Account",
+      email: row.email,
+      phone: row.phone,
+      createdAt: row.created_at,
+    })),
+    total,
+    page,
+    pageSize,
+  };
+}
+
+export async function listAdminCustomers(
+  page: number,
+  pageSize: number,
+): Promise<AdminDirectoryPage<AdminAccount>> {
+  const from = (page - 1) * pageSize;
+  const { data, count, error } = await supabase
+    .from("users")
+    .select("id, first_name, second_name, last_name, email, phone, created_at", { count: "exact" })
+    .order("created_at", { ascending: false })
+    .range(from, from + pageSize - 1);
+
+  if (error) {
+    throw new Error(`Could not load customer accounts: ${error.message}`);
+  }
+  return accountPage((data ?? []) as AdminAccountRow[], count ?? 0, page, pageSize);
+}
+
+export async function listAdminPartners(
+  page: number,
+  pageSize: number,
+): Promise<AdminDirectoryPage<AdminAccount>> {
+  const from = (page - 1) * pageSize;
+  const { data, count, error } = await supabase
+    .from("partner_accounts")
+    .select("id, first_name, second_name, last_name, email, phone, created_at", { count: "exact" })
+    .order("created_at", { ascending: false })
+    .range(from, from + pageSize - 1);
+
+  if (error) {
+    throw new Error(`Could not load partner accounts: ${error.message}`);
+  }
+  return accountPage((data ?? []) as AdminAccountRow[], count ?? 0, page, pageSize);
+}
+
+export async function listAdminBusinesses(
+  page: number,
+  pageSize: number,
+): Promise<AdminDirectoryPage<AdminBusiness>> {
+  const from = (page - 1) * pageSize;
+  const { data, count, error } = await supabase
+    .from("partner_shops")
+    .select("id, owner_id, name, category, city, state, verification_status, created_at", { count: "exact" })
+    .order("created_at", { ascending: false })
+    .range(from, from + pageSize - 1);
+
+  if (error) {
+    throw new Error(`Could not load businesses: ${error.message}`);
+  }
+
+  const businesses = (data ?? []) as AdminBusinessRow[];
+  const ownerIds = [...new Set(businesses.map((business) => business.owner_id))];
+  if (ownerIds.length === 0) {
+    return { items: [], total: count ?? 0, page, pageSize };
+  }
+
+  const { data: ownerData, error: ownerError } = await supabase
+    .from("partner_accounts")
+    .select("id, first_name, second_name, last_name, email, phone")
+    .in("id", ownerIds);
+
+  if (ownerError) {
+    throw new Error(`Could not load business owner details: ${ownerError.message}`);
+  }
+
+  const owners = new Map(
+    ((ownerData ?? []) as OwnerRow[]).map((owner) => [
+      owner.id,
+      {
+        name: [owner.first_name, owner.second_name, owner.last_name]
+          .map((part) => part?.trim() ?? "")
+          .filter(Boolean)
+          .join(" "),
+        email: owner.email,
+        phone: owner.phone,
+      },
+    ]),
+  );
+
+  return {
+    items: businesses.map((business) => {
+      const owner = owners.get(business.owner_id);
+      return {
+        id: business.id,
+        name: business.name,
+        category: business.category,
+        city: business.city,
+        state: business.state,
+        status: business.verification_status,
+        createdAt: business.created_at,
+        ownerName: owner?.name || "Partner account unavailable",
+        ownerEmail: owner?.email ?? "",
+        ownerPhone: owner?.phone ?? "",
+      };
+    }),
+    total: count ?? 0,
+    page,
+    pageSize,
+  };
+}
 
 export async function listPendingShopApplications(): Promise<AdminShopApplication[]> {
   const { data, error } = await supabase

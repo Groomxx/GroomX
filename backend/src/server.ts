@@ -1,6 +1,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createSessionToken, readSessionToken } from "./authToken.ts";
-import { approveShopApplication, listPendingShopApplications } from "./admin.ts";
+import {
+  approveShopApplication,
+  getAdminDashboardSummary,
+  listAdminBusinesses,
+  listAdminCustomers,
+  listAdminPartners,
+  listPendingShopApplications,
+} from "./admin.ts";
 import { getPartnerAnalytics, type AnalyticsPreset } from "./analytics.ts";
 import {
   BookingError,
@@ -600,6 +607,58 @@ async function handleAdminShops(req: IncomingMessage, res: ServerResponse, shopI
   });
 }
 
+async function handleAdminDashboard(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!adminSession(req, res)) {
+    return;
+  }
+  if (req.method !== "GET") {
+    send(res, 405, { error: "Use GET for this endpoint." }, { allow: "GET, OPTIONS" });
+    return;
+  }
+
+  try {
+    send(res, 200, await getAdminDashboardSummary());
+  } catch (error) {
+    console.error("Admin dashboard totals could not be loaded:", error);
+    send(res, 500, { error: "Could not load admin dashboard totals." });
+  }
+}
+
+async function handleAdminDirectory(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  section: "customers" | "partners" | "businesses",
+): Promise<void> {
+  if (!adminSession(req, res)) {
+    return;
+  }
+  if (req.method !== "GET") {
+    send(res, 405, { error: "Use GET for this endpoint." }, { allow: "GET, OPTIONS" });
+    return;
+  }
+
+  const page = Number(url.searchParams.get("page") ?? "1");
+  if (!Number.isSafeInteger(page) || page < 1) {
+    send(res, 400, { error: "Page must be a positive whole number." });
+    return;
+  }
+
+  try {
+    const pageSize = 25;
+    const result =
+      section === "customers"
+        ? await listAdminCustomers(page, pageSize)
+        : section === "partners"
+          ? await listAdminPartners(page, pageSize)
+          : await listAdminBusinesses(page, pageSize);
+    send(res, 200, result);
+  } catch (error) {
+    console.error(`Admin ${section} could not be loaded:`, error);
+    send(res, 500, { error: `Could not load ${section}.` });
+  }
+}
+
 async function handlePublicShops(res: ServerResponse): Promise<void> {
   try {
     send(res, 200, { shops: await listVerifiedShops() });
@@ -675,6 +734,20 @@ const server = createServer((req, res) => {
       return;
     }
     void handleAdminLogin(req, res);
+    return;
+  }
+  if (path === "/admin/dashboard") {
+    void handleAdminDashboard(req, res);
+    return;
+  }
+  const adminDirectoryMatch = path.match(/^\/admin\/(customers|partners|businesses)$/);
+  if (adminDirectoryMatch) {
+    void handleAdminDirectory(
+      req,
+      res,
+      url,
+      adminDirectoryMatch[1] as "customers" | "partners" | "businesses",
+    );
     return;
   }
   if (path === "/admin/shops") {

@@ -167,6 +167,14 @@ function AppRoot() {
       .finally(() => setShopsLoading(false));
   }, []);
 
+  const openCustomerBookings = useCallback(() => {
+    setBookingOpen(false);
+    setHeldSlot(null);
+    setSelectedShop(null);
+    setSelectedServices([]);
+    setAccountOpen(true);
+  }, []);
+
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (partnerOpen) {
@@ -275,6 +283,7 @@ function AppRoot() {
           setHeldSlot(null);
         }}
         onHold={setHeldSlot}
+        onPaymentSettled={openCustomerBookings}
       />
     );
   } else if (selectedShop) {

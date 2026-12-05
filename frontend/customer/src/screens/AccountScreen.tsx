@@ -215,6 +215,16 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
                 <Text style={styles.totalValue}>{formatRupees(booking.totalPrice)}</Text>
               </View>
 
+              {booking.razorpayPaymentId || booking.paidAt ? (
+                <View style={styles.bookingInfoRow}>
+                  <MaterialCommunityIcons name="receipt-text-outline" size={17} color={colors.muted} />
+                  <Text style={styles.bookingInfo}>
+                    {booking.razorpayPaymentId ? `Payment reference: ${booking.razorpayPaymentId}` : "Payment received"}
+                    {booking.paidAt ? ` · ${formatBookingDate(booking.paidAt)}` : ""}
+                  </Text>
+                </View>
+              ) : null}
+
               {booking.paymentUrl && booking.status === "pending_payment" ? (
                 <Pressable
                   accessibilityRole="button"

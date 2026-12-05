@@ -45,6 +45,24 @@ type SelectedService = {
   price: number;
 };
 
+type BookingHistoryRow = {
+  id: string;
+  shop_id: string;
+  starts_at: string;
+  ends_at: string;
+  services: SelectedService[];
+  total_price: number;
+  payment_method: BookingPaymentMethod;
+  payment_status: string;
+  platform_fee_paise: number;
+  platform_fee_status: string;
+  booking_status: BookingStatus;
+  expires_at: string | null;
+  payment_url: string | null;
+  paid_at?: string | null;
+  razorpay_payment_id: string | null;
+};
+
 type Slot = {
   startsAt: string;
   endsAt: string;
@@ -67,6 +85,8 @@ type BookingDetails = {
   approvalExpiresAt: string | null;
   status: BookingStatus;
   paymentUrl: string | null;
+  paidAt?: string | null;
+  razorpayPaymentId?: string | null;
   customerName?: string;
   customerPhone?: string;
 };
@@ -271,7 +291,7 @@ function paymentConfiguration(): { keyId: string; keySecret: string; webhookSecr
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
   const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
-  if (!keyId || !keySecret || !webhookSecret) {
+  if (!keyId || !keySecret || !webhookSecret || webhookSecret === keyId) {
     throw new BookingError("Online payments are not configured yet. Contact support before booking.", 503);
   }
   return { keyId, keySecret, webhookSecret };
@@ -771,11 +791,22 @@ export async function processExpiredBookingApprovals(): Promise<void> {
 
 export async function listCustomerBookings(customerId: string): Promise<BookingDetails[]> {
   await expirePendingBookings(undefined, customerId);
-  const { data, error } = await supabase
+  const customerBookingsWithPayment = await supabase
     .from("bookings")
-    .select("id, shop_id, starts_at, ends_at, services, total_price, payment_method, payment_status, platform_fee_paise, platform_fee_status, booking_status, expires_at, payment_url")
+    .select("id, shop_id, starts_at, ends_at, services, total_price, payment_method, payment_status, platform_fee_paise, platform_fee_status, booking_status, expires_at, payment_url, paid_at, razorpay_payment_id")
     .eq("customer_id", customerId)
     .order("starts_at", { ascending: false });
+  let data = customerBookingsWithPayment.data as BookingHistoryRow[] | null;
+  let error = customerBookingsWithPayment.error;
+  if (error && /paid_at/i.test(error.message)) {
+    const fallbackBookings = await supabase
+      .from("bookings")
+      .select("id, shop_id, starts_at, ends_at, services, total_price, payment_method, payment_status, platform_fee_paise, platform_fee_status, booking_status, expires_at, payment_url, razorpay_payment_id")
+      .eq("customer_id", customerId)
+      .order("starts_at", { ascending: false });
+    data = fallbackBookings.data as BookingHistoryRow[] | null;
+    error = fallbackBookings.error;
+  }
   if (error) {
     console.error(`Customer bookings lookup failed: ${error.code ?? ""} ${error.message}`);
     throw new BookingError("Could not load your bookings.", 500);
@@ -809,6 +840,8 @@ export async function listCustomerBookings(customerId: string): Promise<BookingD
     approvalExpiresAt: booking.booking_status === "pending_approval" ? booking.expires_at : null,
     status: booking.booking_status as BookingStatus,
     paymentUrl: booking.payment_url,
+    paidAt: booking.paid_at ?? null,
+    razorpayPaymentId: booking.razorpay_payment_id ?? null,
   }));
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -29,6 +29,7 @@ type SlotsScreenProps = {
   heldSlot: TimeSlot | null;
   onBack: () => void;
   onHold: (slot: TimeSlot | null) => void;
+  onPaymentSettled: () => void;
 };
 
 const dates = bookingDateChoices();
@@ -64,6 +65,13 @@ function bookingStatusNotice(booking: CustomerBooking): string {
   return "This booking was cancelled.";
 }
 
+function hasVerifiedPayment(booking: CustomerBooking): boolean {
+  return booking.paymentStatus === "paid" ||
+    booking.platformFeeStatus === "paid" ||
+    (Boolean(booking.razorpayPaymentId) &&
+      ["refund_required", "refund_initiated", "refund_failed", "refunded"].includes(booking.platformFeeStatus));
+}
+
 export function SlotsScreen({
   shop,
   services,
@@ -71,6 +79,7 @@ export function SlotsScreen({
   heldSlot,
   onBack,
   onHold,
+  onPaymentSettled,
 }: SlotsScreenProps) {
   const { colors } = useTheme();
   const [selectedDate, setSelectedDate] = useState(dates[0]?.value ?? "");
@@ -81,6 +90,7 @@ export function SlotsScreen({
   const [availability, setAvailability] = useState<Awaited<ReturnType<typeof getAvailability>> | null>(null);
   const [booking, setBooking] = useState<CustomerBooking | null>(null);
   const [clockNow, setClockNow] = useState(0);
+  const paymentRedirected = useRef(false);
   const serviceIdsKey = useMemo(() => services.map((service) => service.id).join(","), [services]);
   const totalPrice = availability?.totalPrice ?? services.reduce((total, service) => total + service.price, 0);
   const totalMinutes = availability?.totalMinutes ?? services.reduce((total, service) => total + service.minutes, 0);
@@ -137,6 +147,10 @@ export function SlotsScreen({
           setBooking(latest);
           setNotice(bookingStatusNotice(latest));
           setError("");
+          if (hasVerifiedPayment(latest) && !paymentRedirected.current) {
+            paymentRedirected.current = true;
+            onPaymentSettled();
+          }
         }
       } catch (reason) {
         if (active) {
@@ -151,7 +165,7 @@ export function SlotsScreen({
       active = false;
       clearInterval(timer);
     };
-  }, [bookingId, bookingStatus, customerToken]);
+  }, [bookingId, bookingStatus, customerToken, onPaymentSettled]);
 
   useEffect(() => {
     if (!booking?.approvalExpiresAt) {
@@ -208,6 +222,10 @@ export function SlotsScreen({
       } else {
         setBooking(latest);
         setNotice(bookingStatusNotice(latest));
+        if (hasVerifiedPayment(latest) && !paymentRedirected.current) {
+          paymentRedirected.current = true;
+          onPaymentSettled();
+        }
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not refresh payment status.");

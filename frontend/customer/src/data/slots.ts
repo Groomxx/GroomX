@@ -33,6 +33,8 @@ export type CustomerBooking = {
   approvalExpiresAt: string | null;
   status: BookingStatus;
   paymentUrl: string | null;
+  paidAt?: string | null;
+  razorpayPaymentId?: string | null;
 };
 
 type Availability = {

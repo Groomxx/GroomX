@@ -31,9 +31,9 @@ Studio is not needed to build it:
    npx eas-cli@latest login
    ```
 
-2. Set `EXPO_PUBLIC_API_URL` in the EAS **preview** environment to the deployed
-   backend's public HTTPS base URL. This value is included in the app bundle and
-   must not contain credentials:
+2. The app defaults to GroomX's deployed Render API. To use a different backend,
+   set `EXPO_PUBLIC_API_URL` in the EAS **preview** environment before building.
+   This value is included in the app bundle and must not contain credentials:
 
    ```sh
    npx eas-cli@latest env:set --environment preview --name EXPO_PUBLIC_API_URL --value https://your-api.example.com --visibility plaintext
@@ -47,10 +47,11 @@ Studio is not needed to build it:
 
    EAS prints a build page and download link when the build completes.
 
-The same API URL must be configured in the EAS **production** environment for
-production builds. Production currently produces an Android App Bundle (`.aab`)
-for Play Store submission; the preview profile is the APK profile. Web hosting
-and backend deployment are separate and are not configured by the Android build.
+Set the same override in the EAS **production** environment only if production
+should use a different API URL. Production currently produces an Android App
+Bundle (`.aab`) for Play Store submission; the preview profile is the APK
+profile. Web hosting and backend deployment are separate and are not configured
+by the Android build.
 
 ## Expo Updates
 

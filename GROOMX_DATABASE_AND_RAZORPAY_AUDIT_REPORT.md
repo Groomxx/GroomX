@@ -143,7 +143,7 @@ Confirmed:
 - Before migration, the database lacked application-required payment/visit columns referenced by local SQL and application code. The additive migration has been applied.
 - Customer history query logic is consistent with the existing customer ID model.
 - The payment-link flow depended on an external webhook, with no automatic transition to customer history after the updated payment state appeared. An existing-screen redirect is now implemented.
-- The original webhook-secret mismatch was corrected and the deployed signature validator was smoke-tested; a real Razorpay payment and webhook have not yet been tested end-to-end.
+- The original webhook-secret mismatch was corrected and the deployed signature validator was smoke-tested. The user has now completed a successful Test Mode checkout, reports being redirected to My Bookings, and confirms the booking record changed in Supabase; the specific row and Razorpay webhook delivery log were not independently inspected.
 
 Potential:
 
@@ -169,24 +169,23 @@ Potential:
 | Remote Supabase schema inspection | Pass | Direct PostgreSQL catalog inspection covered the five tables, constraints, indexes, RLS, grants, triggers, and relevant functions. |
 | Database schema consistency | Pass | Required columns and visit statuses match application usage; redundant index removed. |
 | User architecture audit | Pass | Customer, Partner, Shop, and Admin records use separate appropriate account/business structures. |
-| Customer history retrieval | Partial | Customer references and remote query columns verified; authenticated app API not exercised with a customer session. |
-| Razorpay order creation | Not run | Read-only Test Mode API credentials returned HTTP 200; no order/payment link was created. |
+| Customer history retrieval | Pass (user-confirmed) | User reports the successful checkout redirected to the My Bookings section; exact displayed row was not independently inspected. |
+| Razorpay order creation | Pass (Test Mode) | User completed the app's Test Mode checkout; no live payment was made. |
 | Payment signature verification | Pass | Render accepted valid HMAC and rejected invalid HMAC; no actual Razorpay delivery was used. |
-| Payment persistence | Pass (RPC test) | Paid status and timestamp persisted in a rollback-only database transaction; no actual payment was made. |
+| Payment persistence | Pass (user-confirmed E2E) | User reports the Supabase booking record changed after the successful Test Mode checkout; the specific row was not independently queried. |
 | Booking confirmation | Pass (RPC test) | Payment moved to partner approval, then partner approval confirmed it; test row was rolled back. |
 | Customer association | Pass | No booking orphans found. |
 | Failed payment handling | Pass (RPC test) | Mismatched payment was not confirmed and entered conflict/refund-required state in a rolled-back transaction. |
 | Duplicate callback handling | Pass (RPC test) | Repeated same-payment callback returned the existing pending-approval state without another booking. |
-| Webhook handling | Partial | Render signature validation passed for signed dummy input; no real Razorpay webhook was delivered. |
-| Customer redirection | Partial | Existing booking-history redirect implemented after server-updated paid state; no payment was simulated. |
+| Webhook handling | Partial | Successful Test Mode checkout and database update were reported by the user; Razorpay dashboard delivery logs and exact event were not independently inspected. |
+| Customer redirection | Pass (user-confirmed) | Successful checkout returned the customer to the My Bookings section. |
 | Existing application build | Partial | Frontend TypeScript and Expo lint passed; backend TypeScript passed with Node types and dependency declarations skipped. Full Expo/native production build was not run. |
 | Live-mode configuration inspection | Partial | Live credentials were not exercised; payment checks were limited to Test Mode configuration. |
 
 ## 11. Remaining Issues and Approval Requirements
 
-- Test the complete payment lifecycle with Razorpay Test Mode.
+- Test a failed or cancelled checkout in Test Mode if that behavior also needs end-to-end validation.
 - Verify the three webhook subscriptions include `payment_link.paid`, `refund.processed`, and `refund.failed`.
-- Complete one real Razorpay Test Mode checkout through the app to verify external checkout, webhook delivery, customer history, and redirect together.
 - Supabase schema dump requires Docker; the direct PostgreSQL catalog audit was completed without it.
 - Do not initiate real-money transactions.
 
@@ -197,5 +196,5 @@ Potential:
 - Missing payment/visit metadata columns were added remotely through backward-compatible migrations.
 - Booking status constraints now include the visit states used by the app, and direct end-user table privileges have been revoked.
 - Customer booking history now includes the Razorpay payment reference and payment timestamp when available, with a fallback for older/unmigrated environments.
-- Razorpay payment and webhook end-to-end tests remain outstanding. Current configuration and signature smoke tests pass, but no real Test Mode checkout has been performed.
+- The successful Test Mode checkout, My Bookings redirect, and database update were confirmed by the user. The exact database row and Razorpay webhook delivery event were not independently inspected; failed/cancelled checkout and Live Mode remain untested.
 - Test Mode and Live Mode have not been independently exercised.

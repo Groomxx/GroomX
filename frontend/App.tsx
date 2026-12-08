@@ -16,6 +16,7 @@ import { type SignedInCustomer } from "./customer/src/data/account";
 import { ThemeProvider, useTheme } from "./customer/src/ui/theme";
 import { AccountScreen } from "./customer/src/screens/AccountScreen";
 import { AuthScreen } from "./customer/src/screens/AuthScreen";
+import { AboutScreen } from "./customer/src/screens/AboutScreen";
 import { DiscoverScreen } from "./customer/src/screens/DiscoverScreen";
 import { HomeScreen } from "./customer/src/screens/HomeScreen";
 import { ShopScreen } from "./customer/src/screens/ShopScreen";
@@ -42,6 +43,8 @@ function AppRoot() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [partnerOpen, setPartnerOpen] = useState(false);
+  const [partnerInitialMode, setPartnerInitialMode] = useState<"login" | "signup">("login");
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [selectedShop, setSelectedShop] = useState<Shop | null>(null);
@@ -181,6 +184,10 @@ function AppRoot() {
         setPartnerOpen(false);
         return true;
       }
+      if (aboutOpen) {
+        setAboutOpen(false);
+        return true;
+      }
       if (adminOpen) {
         closeAdmin();
         return true;
@@ -210,7 +217,7 @@ function AppRoot() {
     });
 
     return () => subscription.remove();
-  }, [accountOpen, loginOpen, partnerOpen, adminOpen, bookingOpen, selectedShop, selectedCategory, closeAdmin]);
+  }, [accountOpen, loginOpen, partnerOpen, aboutOpen, adminOpen, bookingOpen, selectedShop, selectedCategory, closeAdmin]);
 
   function logout() {
     void deleteSession("groomx-customer-session");
@@ -230,7 +237,11 @@ function AppRoot() {
     <DiscoverScreen
       customerName={customer?.name ?? null}
       onOpenCustomerLogin={() => setLoginOpen(true)}
-      onOpenPartner={() => setPartnerOpen(true)}
+      onOpenPartner={() => {
+        setPartnerInitialMode("login");
+        setPartnerOpen(true);
+      }}
+      onOpenAbout={() => setAboutOpen(true)}
       onOpenAccount={() => setAccountOpen(true)}
       onOpenAdmin={() => setAdminOpen(true)}
       onOpenCategory={openCategory}
@@ -246,11 +257,22 @@ function AppRoot() {
     screen = (
       <PartnerScreen
         onBack={() => setPartnerOpen(false)}
+        initialMode={partnerInitialMode}
         onLogout={() => {
           setPartnerOpen(false);
           setSignedIn(false);
           setCustomer(null);
           setCustomerToken("");
+        }}
+      />
+    );
+  } else if (aboutOpen) {
+    screen = (
+      <AboutScreen
+        onBack={() => setAboutOpen(false)}
+        onBecomePartner={() => {
+          setPartnerInitialMode("signup");
+          setPartnerOpen(true);
         }}
       />
     );

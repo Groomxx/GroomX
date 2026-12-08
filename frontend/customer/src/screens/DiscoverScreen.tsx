@@ -33,6 +33,7 @@ type DiscoverScreenProps = {
   customerName: string | null;
   onOpenCustomerLogin: () => void;
   onOpenPartner: () => void;
+  onOpenAbout: () => void;
   onOpenAccount: () => void;
   onOpenAdmin: () => void;
   onOpenCategory: (category: Category) => void;
@@ -58,6 +59,7 @@ export function DiscoverScreen({
   customerName,
   onOpenCustomerLogin,
   onOpenPartner,
+  onOpenAbout,
   onOpenAccount,
   onOpenAdmin,
   onOpenCategory,
@@ -69,6 +71,7 @@ export function DiscoverScreen({
   const { colors, toggle } = useTheme();
   const styles = useDiscoverStyles();
   const { width } = useWindowDimensions();
+  const [aboutHovered, setAboutHovered] = useState(false);
   const frame = pageWidth(width);
   const inner = contentWidth(width);
   const [query, setQuery] = useState("");
@@ -205,18 +208,32 @@ export function DiscoverScreen({
           )}
           {tab === "home" && !searching ? (
             <View style={styles.aboutFooter}>
-              <View style={styles.aboutFooterHeader}>
-                <View style={styles.aboutIcon}>
-                  <MaterialCommunityIcons name="content-cut" size={21} color={colors.accentText} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Learn more about GroomX"
+                onPress={onOpenAbout}
+                onHoverIn={() => setAboutHovered(true)}
+                onHoverOut={() => setAboutHovered(false)}
+                style={({ pressed }) => [
+                  styles.aboutLink,
+                  aboutHovered && styles.aboutLinkHovered,
+                  pressed && styles.aboutLinkPressed,
+                ]}
+              >
+                <View style={styles.aboutFooterHeader}>
+                  <View style={styles.aboutIcon}>
+                    <MaterialCommunityIcons name="content-cut" size={21} color={colors.accentText} />
+                  </View>
+                  <View style={styles.aboutCopy}>
+                    <Text style={styles.aboutEyebrow}>ABOUT US</Text>
+                    <Text style={styles.aboutTitle}>About GroomX</Text>
+                    <Text style={styles.aboutText}>
+                      Discover a better way to find and book your next salon visit.
+                    </Text>
+                  </View>
                 </View>
-                <View>
-                  <Text style={styles.aboutEyebrow}>ABOUT US</Text>
-                  <Text style={styles.aboutTitle}>About GroomX</Text>
-                </View>
-              </View>
-              <Text style={styles.aboutText}>
-                jitu bhaiya.
-              </Text>
+                <MaterialCommunityIcons name="arrow-right" size={22} color={colors.accent} />
+              </Pressable>
               <View style={styles.aboutDivider} />
               <Text style={styles.aboutTagline}>GroomX · Your Time. Your Style.</Text>
             </View>
@@ -666,11 +683,28 @@ function createDiscoverStyles(colors: AppColors) {
     marginBottom: 12,
     padding: 18,
   },
+  aboutLink: {
+    minHeight: 62,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    borderRadius: 12,
+  },
+  aboutLinkPressed: {
+    opacity: 0.72,
+  },
+  aboutLinkHovered: {
+    backgroundColor: colors.pressed,
+  },
   aboutFooterHeader: {
     alignItems: "center",
     flexDirection: "row",
     gap: 12,
-    marginBottom: 12,
+    flex: 1,
+  },
+  aboutCopy: {
+    flex: 1,
   },
   aboutIcon: {
     alignItems: "center",

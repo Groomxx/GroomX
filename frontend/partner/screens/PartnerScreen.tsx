@@ -66,13 +66,15 @@ function createEmptyShop(): ShopApplicationInput {
 export default function PartnerHomeScreen({
   onBack,
   onLogout,
+  initialMode = "login",
 }: {
   onBack: () => void;
   onLogout?: () => void;
+  initialMode?: "login" | "signup";
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createPartnerStyles(colors), [colors]);
-  const [mode, setMode] = useState<ScreenMode>("login");
+  const [mode, setMode] = useState<ScreenMode>(initialMode);
   const [token, setToken] = useState("");
   const [shops, setShops] = useState<PartnerShop[]>([]);
   const [bookings, setBookings] = useState<PartnerBooking[]>([]);

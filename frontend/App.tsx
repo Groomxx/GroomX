@@ -237,13 +237,8 @@ function AppRoot() {
     <DiscoverScreen
       customerName={customer?.name ?? null}
       onOpenCustomerLogin={() => setLoginOpen(true)}
-      onOpenPartner={() => {
-        setPartnerInitialMode("login");
-        setPartnerOpen(true);
-      }}
       onOpenAbout={() => setAboutOpen(true)}
       onOpenAccount={() => setAccountOpen(true)}
-      onOpenAdmin={() => setAdminOpen(true)}
       onOpenCategory={openCategory}
       onOpenShop={openShop}
       shops={visibleShops}
@@ -252,12 +247,24 @@ function AppRoot() {
     />
   );
   if (adminOpen) {
-    screen = <AdminScreen onBack={closeAdmin} />;
+    screen = (
+      <AdminScreen
+        onBack={closeAdmin}
+        onRequestLogin={() => {
+          setAdminOpen(false);
+          setLoginOpen(true);
+        }}
+      />
+    );
   } else if (partnerOpen) {
     screen = (
       <PartnerScreen
         onBack={() => setPartnerOpen(false)}
         initialMode={partnerInitialMode}
+        onRequestLogin={() => {
+          setPartnerOpen(false);
+          setLoginOpen(true);
+        }}
         onLogout={() => {
           setPartnerOpen(false);
           setSignedIn(false);
@@ -284,11 +291,23 @@ function AppRoot() {
         categoryName="GroomX"
         initialMode="login"
         onBack={() => setLoginOpen(false)}
-        onSuccess={(next, token) => {
-          void setSession("groomx-customer-session", JSON.stringify({ customer: next, token }));
-          setSignedIn(true);
-          setCustomer(next);
-          setCustomerToken(token);
+        onSuccess={async (result) => {
+          if (result.role === "customer") {
+            await setSession(
+              "groomx-customer-session",
+              JSON.stringify({ customer: result.customer, token: result.token }),
+            );
+            setSignedIn(true);
+            setCustomer(result.customer);
+            setCustomerToken(result.token);
+          } else if (result.role === "partner") {
+            await setSession("groomx-partner-session", result.token);
+            setPartnerInitialMode("login");
+            setPartnerOpen(true);
+          } else {
+            await setSession("groomx-admin-session", result.token);
+            setAdminOpen(true);
+          }
           setLoginOpen(false);
         }}
       />

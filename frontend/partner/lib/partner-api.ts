@@ -247,7 +247,8 @@ export function signUpPartner(input: PartnerAccountInput): Promise<AccountRespon
 }
 
 export function logInPartner(input: {
-  email: string;
+  email?: string;
+  phone?: string;
   password: string;
 }): Promise<AccountResponse> {
   return request<AccountResponse>("/partner/login", undefined, input);

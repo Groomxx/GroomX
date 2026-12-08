@@ -32,10 +32,8 @@ import { useTheme, type AppColors } from "../ui/theme";
 type DiscoverScreenProps = {
   customerName: string | null;
   onOpenCustomerLogin: () => void;
-  onOpenPartner: () => void;
   onOpenAbout: () => void;
   onOpenAccount: () => void;
-  onOpenAdmin: () => void;
   onOpenCategory: (category: Category) => void;
   onOpenShop: (shop: Shop) => void;
   shops: Shop[];
@@ -58,10 +56,8 @@ function useDiscoverStyles() {
 export function DiscoverScreen({
   customerName,
   onOpenCustomerLogin,
-  onOpenPartner,
   onOpenAbout,
   onOpenAccount,
-  onOpenAdmin,
   onOpenCategory,
   onOpenShop,
   shops: shopSource,
@@ -140,14 +136,6 @@ export function DiscoverScreen({
                   <Text style={styles.headerActionButtonText}>Login</Text>
                 </Pressable>
               ) : null}
-              {!customerName ? (
-                <Pressable accessibilityRole="button" onPress={onOpenPartner} style={styles.headerActionButton}>
-                  <Text style={styles.headerActionButtonText}>Partner</Text>
-                </Pressable>
-              ) : null}
-              <Pressable accessibilityRole="button" onPress={onOpenAdmin} style={styles.headerActionButton}>
-                <Text style={styles.headerActionButtonText}>Admin</Text>
-              </Pressable>
               <Pressable style={styles.bell} onPress={toggle} hitSlop={8}>
                 <MaterialCommunityIcons
                   name={colors.mode === "light" ? "weather-night" : "white-balance-sunny"}

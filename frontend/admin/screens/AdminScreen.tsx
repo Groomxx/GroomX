@@ -7,7 +7,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
@@ -15,7 +14,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BackLink } from "../../customer/src/ui/Screen";
 import { pageWidth } from "../../customer/src/ui/layout";
-import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
+import { deleteSession, getSession } from "../../shared/sessionStorage";
 import {
   approveShopApplication,
   getAdminBusinesses,
@@ -23,7 +22,6 @@ import {
   getAdminDashboardSummary,
   getAdminPartners,
   getPendingShopApplications,
-  logInAdmin,
   type AdminAccount,
   type AdminBusiness,
   type AdminDashboardSummary,
@@ -34,6 +32,7 @@ import { useTheme } from "../../customer/src/ui/theme";
 
 type AdminScreenProps = {
   onBack: () => void;
+  onRequestLogin: () => void;
 };
 
 type AdminSection = "overview" | "applications" | "customers" | "partners" | "businesses";
@@ -48,12 +47,10 @@ const sections: { id: AdminSection; label: string; icon: "view-dashboard-outline
   { id: "businesses", label: "Businesses", icon: "storefront-outline" },
 ];
 
-export default function AdminScreen({ onBack }: AdminScreenProps) {
+export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps) {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const [token, setToken] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [section, setSection] = useState<AdminSection>("overview");
   const [summary, setSummary] = useState<AdminDashboardSummary | null>(null);
   const [shops, setShops] = useState<AdminShopApplication[]>([]);
@@ -132,23 +129,6 @@ export default function AdminScreen({ onBack }: AdminScreenProps) {
     };
   }, []);
 
-  async function signIn() {
-    setError("");
-    setNotice("");
-    setLoading(true);
-    try {
-      const session = await logInAdmin({ email: email.trim(), password });
-      await setSession(sessionKey, session.token);
-      setToken(session.token);
-      setPassword("");
-      await loadDashboard(session.token);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not sign in as admin.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function refresh() {
     if (!token) return;
     setError("");
@@ -206,12 +186,10 @@ export default function AdminScreen({ onBack }: AdminScreenProps) {
     setShops([]);
     setDirectory(null);
     setSection("overview");
-    setPassword("");
     setError("");
     setNotice("");
   }
 
-  const inputStyle = [styles.input, { backgroundColor: colors.card, color: colors.text, borderColor: colors.line }];
   const sectionTitle: Record<AdminSection, string> = {
     overview: "Admin dashboard",
     applications: "Shop applications",
@@ -480,37 +458,17 @@ export default function AdminScreen({ onBack }: AdminScreenProps) {
             </>
           ) : (
             <View style={styles.login}>
-              <Text style={[styles.title, { color: colors.text }]}>Admin sign in</Text>
+              <Text style={[styles.title, { color: colors.text }]}>Admin dashboard sign-in required</Text>
               <Text style={[styles.subtitle, { color: colors.muted }]}>
-                Admin accounts are created by an authorized database administrator; public admin sign-up is disabled.
+                Use the unified GroomX login to access an existing admin account.
               </Text>
-              <TextInput
-                value={email}
-                onChangeText={setEmail}
-                placeholder="Admin email"
-                placeholderTextColor={colors.muted}
-                autoCapitalize="none"
-                keyboardType="email-address"
-                style={inputStyle}
-              />
-              <TextInput
-                value={password}
-                onChangeText={setPassword}
-                placeholder="Password"
-                placeholderTextColor={colors.muted}
-                secureTextEntry
-                style={inputStyle}
-              />
               {error ? <Text style={styles.error}>{error}</Text> : null}
               <Pressable
                 accessibilityRole="button"
-                onPress={() => void signIn()}
-                disabled={loading}
-                style={[styles.approveButton, { backgroundColor: colors.accent }, loading && styles.disabled]}
+                onPress={onRequestLogin}
+                style={[styles.approveButton, { backgroundColor: colors.accent }]}
               >
-                <Text style={[styles.approveText, { color: colors.accentText }]}>
-                  {loading ? "Signing in..." : "Sign in"}
-                </Text>
+                <Text style={[styles.approveText, { color: colors.accentText }]}>Go to login</Text>
               </Pressable>
             </View>
           )}
@@ -552,13 +510,6 @@ const styles = StyleSheet.create({
   },
   tabText: { fontSize: 13, fontWeight: "700" },
   login: { gap: 12, marginTop: 28 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    fontSize: 16,
-    minHeight: 50,
-    paddingHorizontal: 14,
-  },
   list: { gap: 12, paddingBottom: 28 },
   hero: {
     alignItems: "center",

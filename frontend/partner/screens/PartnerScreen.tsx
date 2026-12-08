@@ -20,7 +20,6 @@ import {
   getMyShops,
   getPartnerBookings,
   getPartnerVisitHistory,
-  logInPartner,
   markPartnerBookingPaid,
   signUpPartner,
   submitShopApplication,
@@ -66,15 +65,18 @@ function createEmptyShop(): ShopApplicationInput {
 export default function PartnerHomeScreen({
   onBack,
   onLogout,
+  onRequestLogin,
   initialMode = "login",
 }: {
   onBack: () => void;
   onLogout?: () => void;
+  onRequestLogin: () => void;
   initialMode?: "login" | "signup";
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createPartnerStyles(colors), [colors]);
   const [mode, setMode] = useState<ScreenMode>(initialMode);
+  const [restoring, setRestoring] = useState(initialMode === "login");
   const [token, setToken] = useState("");
   const [shops, setShops] = useState<PartnerShop[]>([]);
   const [bookings, setBookings] = useState<PartnerBooking[]>([]);
@@ -129,6 +131,11 @@ export default function PartnerHomeScreen({
       .catch((reason: unknown) => {
         if (active) {
           setError(reason instanceof Error ? reason.message : "Could not read the saved sign-in.");
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setRestoring(false);
         }
       });
 
@@ -185,10 +192,7 @@ export default function PartnerHomeScreen({
     setNotice("");
     setLoading(true);
     try {
-      const result =
-        mode === "signup"
-          ? await signUpPartner({ firstName, lastName, phone, email, password })
-          : await logInPartner({ email, password });
+      const result = await signUpPartner({ firstName, lastName, phone, email, password });
       setPartnerName(result.partner.name);
       await saveToken(result.token);
     } catch (reason) {
@@ -453,34 +457,33 @@ export default function PartnerHomeScreen({
                 : "Verified shops are visible to customers in the GroomX app."}
         </Text>
 
-        {mode === "login" || mode === "signup" ? (
+        {mode === "signup" ? (
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-            {mode === "signup" ? (
-              <>
-                <TextInput value={firstName} onChangeText={setFirstName} placeholder="First name" autoCapitalize="words" style={inputStyle} />
-                <TextInput value={lastName} onChangeText={setLastName} placeholder="Last name" autoCapitalize="words" style={inputStyle} />
-                <TextInput value={phone} onChangeText={setPhone} placeholder="Mobile number" keyboardType="phone-pad" style={inputStyle} />
-              </>
-            ) : null}
+            <TextInput value={firstName} onChangeText={setFirstName} placeholder="First name" autoCapitalize="words" style={inputStyle} />
+            <TextInput value={lastName} onChangeText={setLastName} placeholder="Last name" autoCapitalize="words" style={inputStyle} />
+            <TextInput value={phone} onChangeText={setPhone} placeholder="Mobile number" keyboardType="phone-pad" style={inputStyle} />
             <TextInput value={email} onChangeText={setEmail} placeholder="Email" keyboardType="email-address" autoCapitalize="none" style={inputStyle} />
             <TextInput value={password} onChangeText={setPassword} placeholder="Password" secureTextEntry style={inputStyle} />
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <ActionButton
-              title={loading ? "Please wait..." : mode === "signup" ? "Create account" : "Log in"}
+              title={loading ? "Please wait..." : "Create account"}
               disabled={loading}
               onPress={() => void submitAccount()}
             />
-            <Pressable
-              onPress={() => {
-                setError("");
-                setMode(mode === "login" ? "signup" : "login");
-              }}
-            >
-              <Text style={styles.link}>
-                {mode === "login" ? "New partner? Create an account" : "Already a partner? Log in"}
-              </Text>
+            <Pressable onPress={onRequestLogin}>
+              <Text style={styles.link}>Already a partner? Log in</Text>
             </Pressable>
           </ScrollView>
+        ) : null}
+        {mode === "login" && restoring ? <ActivityIndicator color={colors.accent} /> : null}
+        {mode === "login" && !restoring ? (
+          <View style={styles.form}>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+            <ActionButton title="Continue to log in" onPress={onRequestLogin} />
+            <Pressable onPress={() => setMode("signup")}>
+              <Text style={styles.link}>New partner? Create an account</Text>
+            </Pressable>
+          </View>
         ) : null}
 
         {mode === "application" ? (

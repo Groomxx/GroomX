@@ -3,14 +3,21 @@ import { BackHandler, Pressable, StyleSheet, Text, TextInput, View } from "react
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
 import { loginAccount, saveSignup, type SignedInCustomer } from "../data/account";
+import { logInAdmin } from "../../../admin/lib/admin-api";
+import { logInPartner } from "../../../partner/lib/partner-api";
 
 type AuthMode = "login" | "signup" | "forgot";
+
+export type AuthSuccess =
+  | { role: "customer"; customer: SignedInCustomer; token: string }
+  | { role: "partner"; token: string }
+  | { role: "admin"; token: string };
 
 type AuthScreenProps = {
   categoryName: string;
   initialMode?: "login" | "signup";
   onBack: () => void;
-  onSuccess: (customer: SignedInCustomer, token: string) => void;
+  onSuccess: (result: AuthSuccess) => void | Promise<void>;
 };
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -42,6 +49,13 @@ function passwordProblem(password: string, personal: string[]): string {
   return "";
 }
 
+function isCredentialError(message: string): boolean {
+  const normalized = message.toLowerCase();
+  return normalized.includes("not correct")
+    || normalized.includes("no account matches")
+    || normalized.includes("password does not match");
+}
+
 export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuccess }: AuthScreenProps) {
   const { colors } = useTheme();
   const [mode, setMode] = useState<AuthMode>(initialMode);
@@ -50,6 +64,7 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
   const [lastName, setLastName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [loginContact, setLoginContact] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resetContact, setResetContact] = useState("");
@@ -57,6 +72,14 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
   const [notice, setNotice] = useState("");
   const [passwordGuide, setPasswordGuide] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  async function completeSignIn(result: AuthSuccess) {
+    try {
+      await onSuccess(result);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save the sign-in session.");
+    }
+  }
 
   useEffect(() => {
     if (mode !== "forgot") {
@@ -113,25 +136,20 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
       setError(result.error);
       return;
     }
-    onSuccess(result.customer, result.token);
+    await completeSignIn({ role: "customer", customer: result.customer, token: result.token });
   }
 
   async function login() {
-    const digits = phone.replace(/\D/g, "");
-    const phoneFilled = phone.trim().length > 0;
-    const emailFilled = email.trim().length > 0;
+    const digits = loginContact.replace(/\D/g, "");
+    const emailValue = loginContact.trim();
+    const emailOk = emailPattern.test(emailValue);
     const phoneOk = digits.length >= 10;
-    const emailOk = emailPattern.test(email.trim());
-    if (!phoneFilled && !emailFilled) {
+    if (!emailValue) {
       setError("Enter your mobile number or email.");
       return;
     }
-    if (phoneFilled && !phoneOk) {
-      setError("Enter a 10-digit mobile number.");
-      return;
-    }
-    if (emailFilled && !emailOk) {
-      setError("Enter a valid email.");
+    if (!emailOk && !phoneOk) {
+      setError("Enter a valid email or 10-digit mobile number.");
       return;
     }
     if (!password) {
@@ -140,17 +158,53 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
     }
     setError("");
     setSaving(true);
-    const result = await loginAccount({
-      email: emailOk ? email.trim() : "",
-      phone: phoneOk ? digits : "",
-      password,
-    });
-    setSaving(false);
-    if ("error" in result) {
-      setError(result.error);
-      return;
+    const failures: string[] = [];
+    const matches: AuthSuccess[] = [];
+    try {
+      const result = await loginAccount({
+        email: emailOk ? emailValue : "",
+        phone: phoneOk && !emailOk ? digits : "",
+        password,
+      });
+      if ("error" in result) {
+        failures.push(result.error);
+      } else {
+        matches.push({ role: "customer", customer: result.customer, token: result.token });
+      }
+
+      try {
+        const partner = await logInPartner({
+          email: emailOk ? emailValue : "",
+          phone: phoneOk && !emailOk ? digits : "",
+          password,
+        });
+        matches.push({ role: "partner", token: partner.token });
+      } catch (reason) {
+        failures.push(reason instanceof Error ? reason.message : "Could not log in to the partner account.");
+      }
+
+      if (emailOk) {
+        try {
+          const admin = await logInAdmin({ email: emailValue, password });
+          matches.push({ role: "admin", token: admin.token });
+        } catch (reason) {
+          failures.push(reason instanceof Error ? reason.message : "Could not log in to the admin account.");
+        }
+      }
+
+      if (matches.length === 1) {
+        await completeSignIn(matches[0]);
+        return;
+      }
+      if (matches.length > 1) {
+        setError("These details match more than one GroomX account. Contact support to resolve the account conflict.");
+        return;
+      }
+      const serviceFailure = failures.find((message) => !isCredentialError(message));
+      setError(serviceFailure ?? "Those login details don't match a GroomX account.");
+    } finally {
+      setSaving(false);
     }
-    onSuccess(result.customer, result.token);
   }
 
   function requestReset() {
@@ -189,7 +243,7 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
           placeholder="Mobile or email"
           placeholderTextColor={colors.muted}
           autoCapitalize="none"
-          keyboardType="email-address"
+          keyboardType="default"
           style={inputStyle}
         />
         {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -204,11 +258,13 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
   return (
     <Screen>
       <BackLink label="GroomX" onPress={onBack} />
-      <Text style={[styles.title, { color: colors.text }]}>{signup ? "Create account" : "Log in"}</Text>
+      <Text style={[styles.title, { color: colors.text }]}>
+        {signup ? "Create account" : "Welcome Back"}
+      </Text>
       <Text style={[styles.subtitle, { color: colors.muted }]}>
         {signup
           ? `Sign up to see ${categoryName} shops.`
-          : `Log in to see ${categoryName} shops.`}
+          : "Log in to continue to GroomX."}
       </Text>
 
       {signup ? (
@@ -257,31 +313,15 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
           />
         </>
       ) : (
-        <>
-          <TextInput
-            value={email}
-            onChangeText={setEmail}
-            placeholder="Email"
-            placeholderTextColor={colors.muted}
-            autoCapitalize="none"
-            keyboardType="email-address"
-            style={inputStyle}
-          />
-          <View style={styles.orRow}>
-            <View style={[styles.orLine, { backgroundColor: colors.line }]} />
-            <Text style={[styles.orText, { color: colors.muted }]}>or</Text>
-            <View style={[styles.orLine, { backgroundColor: colors.line }]} />
-          </View>
-          <TextInput
-            value={phone}
-            onChangeText={setPhone}
-            placeholder="Mobile number"
-            placeholderTextColor={colors.muted}
-            keyboardType="phone-pad"
-            maxLength={10}
-            style={inputStyle}
-          />
-        </>
+        <TextInput
+          value={loginContact}
+          onChangeText={setLoginContact}
+          placeholder="Email or mobile number"
+          placeholderTextColor={colors.muted}
+          autoCapitalize="none"
+          keyboardType="email-address"
+          style={inputStyle}
+        />
       )}
 
       <TextInput
@@ -347,7 +387,7 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
         style={styles.switch}
       >
         <Text style={[styles.switchText, { color: colors.accent }]}>
-          {signup ? "Already have an account? Log in" : "New here? Sign up"}
+          {signup ? "Already have an account? Log in" : "New to GroomX? Create an account"}
         </Text>
       </Pressable>
     </Screen>
@@ -392,21 +432,6 @@ const styles = StyleSheet.create({
   bannerText: {
     fontSize: 14,
     lineHeight: 20,
-  },
-  orRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginTop: -2,
-    marginBottom: 12,
-  },
-  orLine: {
-    flex: 1,
-    height: 1,
-  },
-  orText: {
-    fontSize: 13,
-    fontWeight: "600",
   },
   button: {
     borderRadius: 14,

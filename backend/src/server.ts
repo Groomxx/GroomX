@@ -32,6 +32,7 @@ import {
   findCustomer,
   findPartner,
   getCustomerAccountProfile,
+  findOrCreateGoogleCustomer,
   type LoginBody,
 } from "./login.ts";
 import {
@@ -224,6 +225,30 @@ async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<v
   } catch (error) {
     console.error("Login request failed:", error);
     send(res, 500, { error: "Could not log in. Please try again." });
+  }
+}
+
+async function handleGoogleLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = await readBody(
+    req,
+    res,
+    (value): value is { accessToken: string } =>
+      isRecord(value) && typeof value.accessToken === "string" && value.accessToken.length > 0,
+  );
+  if (!body) {
+    return;
+  }
+
+  try {
+    const result = await findOrCreateGoogleCustomer(body.accessToken);
+    if ("error" in result) {
+      send(res, 403, { error: result.error });
+      return;
+    }
+    send(res, 200, result);
+  } catch (error) {
+    console.error("Google login request failed:", error);
+    send(res, 500, { error: "Could not complete Google Sign-In. Please try again." });
   }
 }
 
@@ -761,6 +786,14 @@ const server = createServer((req, res) => {
   }
   if (path === "/partner/shops") {
     void handlePartnerShops(req, res);
+    return;
+  }
+  if (path === "/auth/google") {
+    if (req.method !== "POST") {
+      send(res, 405, { error: "Use POST for this endpoint." }, { allow: "POST, OPTIONS" });
+      return;
+    }
+    void handleGoogleLogin(req, res);
     return;
   }
   if (path === "/signup" || path === "/login") {

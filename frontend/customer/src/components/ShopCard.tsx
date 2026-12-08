@@ -6,11 +6,12 @@ import { useTheme } from "../ui/theme";
 
 type ShopCardProps = {
   shop: Shop;
+  showPrice?: boolean;
   onOpenShop: (shop: Shop) => void;
   onOpenReviews: (shop: Shop) => void;
 };
 
-export function ShopCard({ shop, onOpenShop, onOpenReviews }: ShopCardProps) {
+export function ShopCard({ shop, showPrice = true, onOpenShop, onOpenReviews }: ShopCardProps) {
   const { colors } = useTheme();
   const photo = shop.photoUrl ?? shopPhotos[shop.id];
 
@@ -39,7 +40,9 @@ export function ShopCard({ shop, onOpenShop, onOpenReviews }: ShopCardProps) {
               {shop.services.length} services listed
             </Text>
           ) : null}
-          <Text style={[styles.price, { color: colors.text }]}>From {formatRupees(shop.priceFrom)}</Text>
+          {showPrice ? (
+            <Text style={[styles.price, { color: colors.text }]}>From {formatRupees(shop.priceFrom)}</Text>
+          ) : null}
         </View>
       </Pressable>
       <Pressable

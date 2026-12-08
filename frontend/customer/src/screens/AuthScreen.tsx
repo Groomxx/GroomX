@@ -1,10 +1,18 @@
 import { useEffect, useState } from "react";
 import { BackHandler, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import * as Linking from "expo-linking";
+import * as WebBrowser from "expo-web-browser";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
 import { loginAccount, saveSignup, type SignedInCustomer } from "../data/account";
 import { logInAdmin } from "../../../admin/lib/admin-api";
 import { logInPartner } from "../../../partner/lib/partner-api";
+import {
+  getSupabaseClient,
+  getSupabaseConfigurationError,
+} from "../../../shared/supabase";
+import { API_URL } from "../../../shared/api";
 
 type AuthMode = "login" | "signup" | "forgot";
 
@@ -72,6 +80,7 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
   const [notice, setNotice] = useState("");
   const [passwordGuide, setPasswordGuide] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
 
   async function completeSignIn(result: AuthSuccess) {
     try {
@@ -137,6 +146,87 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
       return;
     }
     await completeSignIn({ role: "customer", customer: result.customer, token: result.token });
+  }
+
+  async function googleLogin() {
+    setError("");
+    setNotice("");
+    setGoogleLoading(true);
+    try {
+      const supabase = getSupabaseClient();
+      if (!supabase) {
+        setError(
+          `${getSupabaseConfigurationError()} Restart Expo after updating environment variables; production builds must include them at build time.`,
+        );
+        return;
+      }
+
+      const redirectTo = Linking.createURL("auth/callback");
+      const result = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo,
+          queryParams: { prompt: "select_account" },
+        },
+      });
+      if (result.error) {
+        setError(result.error.message || "Google Sign-In could not be started.");
+        return;
+      }
+      if (!result.data.url) {
+        setError("Google Sign-In did not return an authorization URL.");
+        return;
+      }
+
+      const callback = await WebBrowser.openAuthSessionAsync(result.data.url, redirectTo);
+      if (callback.type === "cancel" || callback.type === "dismiss") {
+        setNotice("Google Sign-In was cancelled. You can continue with another login method.");
+        return;
+      }
+      if (callback.type !== "success" || !callback.url) {
+        setError("Google Sign-In could not be completed.");
+        return;
+      }
+
+      const callbackUrl = new URL(callback.url);
+      const code = callbackUrl.searchParams.get("code");
+      const oauthError = callbackUrl.searchParams.get("error_description") ??
+        callbackUrl.searchParams.get("error");
+      if (oauthError) {
+        setError(oauthError);
+        return;
+      }
+      if (!code) {
+        setError("Google Sign-In returned no authorization code.");
+        return;
+      }
+
+      const exchanged = await supabase.auth.exchangeCodeForSession(code);
+      if (exchanged.error || !exchanged.data.session) {
+        setError(exchanged.error?.message || "Could not establish the Google session.");
+        return;
+      }
+
+      const response = await fetch(`${API_URL.replace(/\/+$/, "")}/auth/google`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accessToken: exchanged.data.session.access_token }),
+      });
+      const payload = (await response.json()) as {
+        error?: string;
+        customer?: SignedInCustomer;
+        token?: string;
+      };
+      if (!response.ok || !payload.customer || !payload.token) {
+        setError(payload.error || "Google Sign-In could not be linked to a GroomX account.");
+        return;
+      }
+      await completeSignIn({ role: "customer", customer: payload.customer, token: payload.token });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not complete Google Sign-In.");
+    } finally {
+      setGoogleLoading(false);
+    }
   }
 
   async function login() {
@@ -378,6 +468,31 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
         </Text>
       </Pressable>
 
+      <View style={styles.dividerRow}>
+        <View style={[styles.divider, { backgroundColor: colors.line }]} />
+        <Text style={[styles.dividerText, { color: colors.muted }]}>or</Text>
+        <View style={[styles.divider, { backgroundColor: colors.line }]} />
+      </View>
+
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => void googleLogin()}
+        disabled={saving || googleLoading}
+        style={[
+          styles.googleButton,
+          {
+            backgroundColor: colors.card,
+            borderColor: colors.line,
+            opacity: saving || googleLoading ? 0.7 : 1,
+          },
+        ]}
+      >
+        <MaterialCommunityIcons name="google" size={22} color="#4285F4" />
+        <Text style={[styles.googleButtonText, { color: colors.text }]}>
+          {googleLoading ? "Connecting to Google..." : "Continue with Google"}
+        </Text>
+      </Pressable>
+
       <Pressable
         onPress={() => {
           setMode(signup ? "login" : "signup");
@@ -442,6 +557,34 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   buttonText: {
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  dividerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 12,
+  },
+  divider: {
+    flex: 1,
+    height: 1,
+  },
+  dividerText: {
+    fontSize: 13,
+  },
+  googleButton: {
+    borderRadius: 14,
+    borderWidth: 1,
+    minHeight: 52,
+    marginTop: 12,
+    paddingHorizontal: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  googleButtonText: {
     fontSize: 16,
     fontWeight: "700",
   },

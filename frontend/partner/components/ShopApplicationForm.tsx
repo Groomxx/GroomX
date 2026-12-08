@@ -53,6 +53,7 @@ export function ShopApplicationForm({
   const { colors } = useTheme();
   const styles = useMemo(() => createFormStyles(colors), [colors]);
   const [locationError, setLocationError] = useState("");
+  const [locationLoading, setLocationLoading] = useState(false);
   const [termsVisible, setTermsVisible] = useState(false);
   const [termsRead, setTermsRead] = useState(false);
   const inputStyle = [styles.input];
@@ -118,6 +119,7 @@ export function ShopApplicationForm({
 
   async function requestCurrentLocation() {
     setLocationError("");
+    setLocationLoading(true);
     try {
       const permission = await Location.requestForegroundPermissionsAsync();
       if (permission.status !== "granted") {
@@ -133,8 +135,28 @@ export function ShopApplicationForm({
         longitude: current.coords.longitude,
       };
       chooseLocation(nextLocation);
+      const addresses = await Location.reverseGeocodeAsync(current.coords);
+      const address = addresses[0];
+      if (address) {
+        onChange({
+          ...shop,
+          latitude: nextLocation.latitude.toFixed(6),
+          longitude: nextLocation.longitude.toFixed(6),
+          address: address.street
+            ? [address.name, address.street].filter((value, index, values) =>
+                Boolean(value?.trim()) && values.indexOf(value) === index
+              ).join(", ")
+            : address.name ?? shop.address,
+          area: address.district ?? address.subregion ?? shop.area,
+          city: address.city ?? shop.city,
+          state: address.region ?? shop.state,
+          postalCode: address.postalCode ?? shop.postalCode,
+        });
+      }
     } catch (reason) {
       setLocationError(reason instanceof Error ? reason.message : "Could not read the device location.");
+    } finally {
+      setLocationLoading(false);
     }
   }
 
@@ -286,9 +308,13 @@ export function ShopApplicationForm({
       ))}
 
       <Text style={styles.sectionHeading}>Shop location</Text>
-      <Text style={styles.hint}>Map pin selection is temporarily unavailable. Use the phone location to save shop coordinates.</Text>
-      <Pressable onPress={() => void requestCurrentLocation()} style={styles.locationButton}>
-        <Text style={styles.addButtonText}>Use phone location</Text>
+      <Text style={styles.hint}>Detect the business location, then verify or correct the address fields above before submitting.</Text>
+      <Pressable
+        onPress={() => void requestCurrentLocation()}
+        disabled={locationLoading}
+        style={[styles.locationButton, locationLoading && { opacity: 0.65 }]}
+      >
+        <Text style={styles.addButtonText}>{locationLoading ? "Detecting salon location..." : "Detect salon location"}</Text>
       </Pressable>
       <Text style={styles.hint}>
         {location

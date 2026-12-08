@@ -1,6 +1,7 @@
 import { scryptSync, timingSafeEqual } from "node:crypto";
 import { createSessionToken } from "./authToken.ts";
 import { supabase } from "./supabase.ts";
+import { createGoogleCustomer } from "./signup.ts";
 
 export type LoginBody = {
   email?: string;
@@ -180,6 +181,84 @@ export async function findCustomer(body: LoginBody): Promise<
   if (!passwordMatches(password, row.password_hash)) {
     return { error: "That password does not match this account." };
   }
+  return {
+    customer: {
+      name: displayName(row) || "Member",
+      email: row.email,
+      phone: row.phone,
+    },
+    token: createSessionToken(row.id, "customer"),
+  };
+}
+
+export async function findOrCreateGoogleCustomer(accessToken: string): Promise<
+  { customer: LoggedInCustomer; token: string } | { error: string }
+> {
+  if (!accessToken) {
+    return { error: "Google access verification failed." };
+  }
+
+  const { data: authData, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !authData.user) {
+    return { error: "Google authentication could not be verified." };
+  }
+  const email = authData.user.email?.trim().toLowerCase();
+  if (!email) {
+    return { error: "Google did not provide an email address." };
+  }
+
+  const partnerResult = await supabase
+    .from("partner_accounts")
+    .select("id")
+    .eq("email", email)
+    .maybeSingle();
+  if (partnerResult.data) {
+    return { error: "This email belongs to a salon partner account. Use partner login." };
+  }
+
+  const adminResult = await supabase
+    .from("admin_accounts")
+    .select("id")
+    .eq("email", email)
+    .maybeSingle();
+  if (adminResult.data) {
+    return { error: "This email belongs to an admin account. Use admin login." };
+  }
+
+  const customerResult = await supabase
+    .from("users")
+    .select("id, first_name, second_name, last_name, email, phone")
+    .eq("email", email)
+    .maybeSingle();
+  if (customerResult.error) {
+    console.error(`Google customer lookup failed: ${customerResult.error.code ?? ""} ${customerResult.error.message}`);
+    return { error: "Could not verify the GroomX customer account." };
+  }
+
+  let row = customerResult.data as (AccountRow & { id: string }) | null;
+  if (!row) {
+    const name =
+      typeof authData.user.user_metadata?.full_name === "string"
+        ? authData.user.user_metadata.full_name
+        : typeof authData.user.user_metadata?.name === "string"
+          ? authData.user.user_metadata.name
+          : "Google Customer";
+    const created = await createGoogleCustomer(email, name);
+    if (!created.accountId) {
+      return { error: created.problem ?? "Could not create the Google customer account." };
+    }
+    const createdResult = await supabase
+      .from("users")
+      .select("id, first_name, second_name, last_name, email, phone")
+      .eq("id", created.accountId)
+      .maybeSingle();
+    row = createdResult.data as (AccountRow & { id: string }) | null;
+  }
+
+  if (!row) {
+    return { error: "Could not load the GroomX customer account." };
+  }
+
   return {
     customer: {
       name: displayName(row) || "Member",

@@ -13,13 +13,13 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import * as Location from "expo-location";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { heroSlides, professionals, type LookSection } from "../data/home";
 import { searchHome, type HomeSearch } from "../data/search";
 import {
   categories,
-  formatRupees,
   type Category,
   type CategoryId,
   type Shop,
@@ -74,6 +74,9 @@ export function DiscoverScreen({
   const [tab, setTab] = useState<"home" | "explore">("home");
   const [heroIndex, setHeroIndex] = useState(0);
   const [highlight, setHighlight] = useState<string | null>(null);
+  const [detectedLocation, setDetectedLocation] = useState("");
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [locationError, setLocationError] = useState("");
   const [reviewShop, setReviewShop] = useState<Shop | null>(null);
   const needle = query.trim().toLowerCase();
   const found = searchHome(needle, shopSource);
@@ -99,6 +102,40 @@ export function DiscoverScreen({
     const category = categories.find((item) => item.id === id);
     if (category) {
       onOpenCategory(category);
+    }
+  }
+
+  async function detectLocation() {
+    setLocationError("");
+    setLocationLoading(true);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== "granted") {
+        setLocationError("Location access was denied. You can still search manually.");
+        return;
+      }
+      const current = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      const addresses = await Location.reverseGeocodeAsync(current.coords);
+      const address = addresses[0];
+      const city = [
+        address?.city,
+        address?.subregion,
+        address?.district,
+        address?.region,
+      ].find((part): part is string => Boolean(part?.trim()));
+      const locationName = city?.trim() || "Nearby city unavailable";
+      setDetectedLocation(locationName);
+      setQuery(city?.trim() ?? "");
+    } catch (reason) {
+      setLocationError(
+        reason instanceof Error
+          ? reason.message
+          : "Could not detect your location. Please try again or search manually.",
+      );
+    } finally {
+      setLocationLoading(false);
     }
   }
 
@@ -161,6 +198,28 @@ export function DiscoverScreen({
               </Pressable>
             ) : null}
           </View>
+
+          <View style={styles.locationRow}>
+            <MaterialCommunityIcons name="map-marker" size={19} color={colors.accent} />
+            <View style={styles.locationCopy}>
+              <Text style={[styles.locationText, { color: detectedLocation ? colors.text : colors.muted }]}>
+                {detectedLocation || "Use your current location"}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              disabled={locationLoading}
+              onPress={() => void detectLocation()}
+              style={[styles.locationButton, locationLoading && styles.locationButtonDisabled]}
+            >
+              <Text style={styles.locationButtonText}>
+                {locationLoading ? "Detecting..." : "Detect my location"}
+              </Text>
+            </Pressable>
+          </View>
+          {locationError ? (
+            <Text style={styles.locationError}>{locationError}</Text>
+          ) : null}
 
           {tab === "home" ? (
             <HomeFeed
@@ -437,7 +496,7 @@ function HomeFeed({
         <>
           <Text style={styles.section}>Shops</Text>
           {shownShops.map((shop) => (
-            <ShopCard key={shop.id} shop={shop} onOpenShop={onOpenShop} onOpenReviews={onOpenReviews} />
+            <ShopCard key={shop.id} shop={shop} showPrice={false} onOpenShop={onOpenShop} onOpenReviews={onOpenReviews} />
           ))}
         </>
       ) : null}
@@ -557,7 +616,6 @@ function LookRail({
             <Image source={{ uri: card.image }} style={styles.lookImage} />
             <View style={styles.heroShade} />
             <Text style={styles.lookTitle}>{card.title}</Text>
-            <Text style={styles.lookPrice}>{card.price}</Text>
           </Pressable>
         ))}
       </ScrollView>
@@ -609,7 +667,6 @@ function ExploreFeed({
                   <MaterialCommunityIcons name={serviceIcons[category.id]} size={26} color={colors.accent} />
                 </View>
                 <Text style={styles.exploreName}>{category.name}</Text>
-                <Text style={styles.explorePrice}>From {formatRupees(category.priceFrom)}</Text>
               </Pressable>
             ))}
           </View>
@@ -619,7 +676,7 @@ function ExploreFeed({
         <>
           <Text style={styles.section}>{searching ? "Shops" : "All shops"}</Text>
           {shownShops.map((shop) => (
-            <ShopCard key={shop.id} shop={shop} onOpenShop={onOpenShop} onOpenReviews={onOpenReviews} />
+            <ShopCard key={shop.id} shop={shop} showPrice={false} onOpenShop={onOpenShop} onOpenReviews={onOpenReviews} />
           ))}
         </>
       )}
@@ -795,6 +852,42 @@ function createDiscoverStyles(colors: AppColors) {
     borderRadius: 14,
     paddingHorizontal: 12,
     minHeight: 48,
+  },
+  locationRow: {
+    marginTop: -8,
+    marginBottom: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  locationCopy: {
+    flex: 1,
+  },
+  locationText: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  locationButton: {
+    backgroundColor: colors.accent,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    minHeight: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  locationButtonDisabled: {
+    opacity: 0.65,
+  },
+  locationButtonText: {
+    color: colors.accentText,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  locationError: {
+    color: "#9B2C2C",
+    fontSize: 13,
+    marginTop: -8,
+    marginBottom: 12,
   },
   search: {
     flex: 1,
@@ -1022,13 +1115,6 @@ function createDiscoverStyles(colors: AppColors) {
     fontWeight: "700",
     paddingHorizontal: 12,
   },
-  lookPrice: {
-    color: "#F4F0E8",
-    fontSize: 13,
-    paddingHorizontal: 12,
-    paddingBottom: 12,
-    paddingTop: 2,
-  },
   nearby: {
     marginTop: 12,
     minHeight: 52,
@@ -1067,10 +1153,6 @@ function createDiscoverStyles(colors: AppColors) {
     color: colors.text,
     fontSize: 16,
     fontWeight: "700",
-  },
-  explorePrice: {
-    color: colors.muted,
-    marginTop: 4,
   },
   tabs: {
     position: "absolute",

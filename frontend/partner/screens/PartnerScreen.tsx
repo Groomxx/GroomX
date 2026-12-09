@@ -274,24 +274,6 @@ export default function PartnerHomeScreen({
     };
   }, [bookingShopId, mode, token]);
 
-  async function saveToken(accessToken: string) {
-    await setSession(sessionKey, accessToken);
-    setToken(accessToken);
-    try {
-      await loadShops(accessToken);
-    } catch (reason) {
-      const message = reason instanceof Error ? reason.message : "Could not load your shop applications.";
-      setError(message);
-      if (message.includes("secure Partner session")) {
-        await deleteSession(sessionKey);
-        setToken("");
-        setMode("login");
-      } else {
-        setMode("application");
-      }
-    }
-  }
-
   async function retryLoadPartnerAccount() {
     setError("");
     setLoading(true);
@@ -358,8 +340,9 @@ export default function PartnerHomeScreen({
     setLoading(true);
     try {
       const result = await signUpPartner({ firstName, lastName, phone: normalizedPhone, email, password });
-      setPartnerName(result.partner.name);
-      await saveToken(result.token);
+      setEmail(result.email);
+      setNotice(`We sent a confirmation link to ${result.email}. Verify your email, then log in.`);
+      setMode("login");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not sign in.");
     } finally {

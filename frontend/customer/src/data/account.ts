@@ -25,6 +25,11 @@ export type CustomerSession = {
   token: string;
 };
 
+export type SignupEmailVerification = {
+  emailVerificationRequired: true;
+  email: string;
+};
+
 export type SignupInput = {
   firstName: string;
   secondName: string;
@@ -88,7 +93,9 @@ export async function loginAccount(input: {
   }
 }
 
-export async function saveSignup(input: SignupInput): Promise<CustomerSession | { error: string }> {
+export async function saveSignup(
+  input: SignupInput,
+): Promise<CustomerSession | SignupEmailVerification | { error: string }> {
   try {
     const response = await fetch(`${API_URL}/signup`, {
       method: "POST",
@@ -97,21 +104,17 @@ export async function saveSignup(input: SignupInput): Promise<CustomerSession | 
     });
     const payload = (await response.json()) as {
       error?: string;
+      emailVerificationRequired?: boolean;
+      email?: string;
       customer?: SignedInCustomer;
       token?: string;
     };
+    if (response.ok && payload.emailVerificationRequired && payload.email) {
+      return { emailVerificationRequired: true, email: payload.email };
+    }
     if (!response.ok || !payload.customer || !payload.token) {
       return { error: payload.error ?? "Could not save the account." };
     }
-    const supabase = getSupabaseClient();
-    if (!supabase) {
-      return { error: "Supabase Auth is not configured in this app build." };
-    }
-    const { error } = await supabase.auth.signInWithPassword({
-      email: payload.customer.email,
-      password: input.password,
-    });
-    if (error) return { error: "Your account was created, but secure sign-in could not be established. Please log in." };
     return { customer: payload.customer, token: payload.token };
   } catch {
     return { error: "The server is not running. In the backend folder, run npm start and leave it open." };

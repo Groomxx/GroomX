@@ -1,10 +1,11 @@
-import { scryptSync, timingSafeEqual } from "node:crypto";
 import { createSessionToken } from "./authToken.ts";
+import { sendSignupConfirmation } from "./authEmail.ts";
 import {
   normalizeGroomXEmail,
   normalizeIndianPhone,
   PARTNER_PENDING_MESSAGE,
 } from "./identity.ts";
+import { passwordMatches } from "./passwords.ts";
 import { supabase } from "./supabase.ts";
 
 export type LoginBody = {
@@ -50,32 +51,64 @@ async function ensureSupabaseAuthAccount(
   table: "users" | "partner_accounts",
   row: AccountRow,
   password: string,
-): Promise<boolean> {
-  if (!row.supabase_auth_user_id) {
+): Promise<"verified" | "verification_required" | "verification_email_failed" | "failed"> {
+  let authUserId = row.supabase_auth_user_id;
+  if (!authUserId) {
     const { data, error } = await supabase.auth.admin.createUser({
       email: row.email,
       password,
-      email_confirm: true,
+      email_confirm: false,
       user_metadata: {
         groomx_role: table === "users" ? "customer" : "partner",
       },
     });
     if (error || !data.user) {
-      return false;
+      console.error("Supabase Auth account creation during login failed:", { code: error?.code });
+      return "failed";
     }
-    const { error: linkError } = await supabase
+    authUserId = data.user.id;
+    const { data: linkedAccount, error: linkError } = await supabase
       .from(table)
       .update({
-        supabase_auth_user_id: data.user.id,
+        supabase_auth_user_id: authUserId,
       })
       .eq("id", row.id)
-      .is("supabase_auth_user_id", null);
-    if (linkError) {
+      .is("supabase_auth_user_id", null)
+      .select("id")
+      .maybeSingle();
+    if (linkError || !linkedAccount) {
+      if (linkError) {
+        console.error("Could not link Supabase Auth account during login:", { code: linkError.code });
+      }
       await supabase.auth.admin.deleteUser(data.user.id);
-      return false;
+      return "failed";
     }
   }
-  return true;
+
+  const { data, error } = await supabase.auth.admin.getUserById(authUserId);
+  if (error || !data.user || normalizeGroomXEmail(data.user.email ?? "") !== row.email) {
+    console.error("Could not verify linked Supabase Auth account during login:", { code: error?.code });
+    return "failed";
+  }
+  if (!data.user.email_confirmed_at) {
+    return await sendSignupConfirmation(row.email) ? "verification_required" : "verification_email_failed";
+  }
+  return "verified";
+}
+
+function authAccountProblem(
+  status: "verified" | "verification_required" | "verification_email_failed" | "failed",
+): string | null {
+  if (status === "verification_required") {
+    return "Verify your email using the confirmation link before logging in.";
+  }
+  if (status === "verification_email_failed") {
+    return "Your email is not verified, and a confirmation email could not be sent. Please try again later.";
+  }
+  if (status === "failed") {
+    return "This account could not be linked to secure authentication.";
+  }
+  return null;
 }
 
 export async function getPartnerAccountProfile(userId: string): Promise<PartnerAccountProfile> {
@@ -106,18 +139,6 @@ export async function getPartnerAccountProfile(userId: string): Promise<PartnerA
   };
 }
 
-export function passwordMatches(password: string, stored: string): boolean {
-  const [salt, hash] = stored.split(":");
-  if (!salt || !hash) {
-    return false;
-  }
-  const next = scryptSync(password, salt, 64);
-  const saved = Buffer.from(hash, "hex");
-  if (next.length !== saved.length) {
-    return false;
-  }
-  return timingSafeEqual(next, saved);
-}
 export async function getCustomerAccountProfile(userId: string): Promise<CustomerAccountProfile> {
   const { data, error } = await supabase
     .from("users")
@@ -166,11 +187,17 @@ export async function findPartner(body: LoginBody): Promise<
     console.log(`partner login lookup failed: ${error.code ?? ""} ${error.message}`);
     return { error: "Could not look up the partner account. Please try again." };
   }
-  if (!data || !passwordMatches(password, data.password_hash)) {
+  if (!data || !(await passwordMatches(password, data.password_hash))) {
     return { error: "The partner email, mobile number, or password is not correct." };
   }
 
   const row = data as AccountRow & { id: string };
+  const authStatus = await ensureSupabaseAuthAccount("partner_accounts", row, password);
+  const authProblem = authAccountProblem(authStatus);
+  if (authProblem) {
+    return { error: authProblem };
+  }
+
   if (!row.is_verified) {
     const { count, error: shopError } = await supabase
       .from("partner_shops")
@@ -181,9 +208,6 @@ export async function findPartner(body: LoginBody): Promise<
       return { error: "Could not check the Partner registration status. Please try again." };
     }
     if ((count ?? 0) > 0) {
-      if (!await ensureSupabaseAuthAccount("partner_accounts", row, password)) {
-        return { error: "This partner account could not be linked to secure authentication." };
-      }
       return {
         partner: {
           name: displayName(row) || "Partner",
@@ -194,9 +218,6 @@ export async function findPartner(body: LoginBody): Promise<
         onboarding: true,
       };
     }
-  }
-  if (!await ensureSupabaseAuthAccount("partner_accounts", row, password)) {
-    return { error: "This partner account could not be linked to secure authentication." };
   }
   return {
     partner: {
@@ -229,7 +250,7 @@ export async function findAdmin(body: LoginBody): Promise<
     console.error(`admin login lookup failed: ${error.code ?? ""} ${error.message}`);
     return { error: "Could not look up the admin account. Check the admin_accounts table setup, then try again." };
   }
-  if (!data || !passwordMatches(password, data.password_hash)) {
+  if (!data || !(await passwordMatches(password, data.password_hash))) {
     return { error: "The admin email or password is not correct." };
   }
 
@@ -276,11 +297,13 @@ export async function findCustomer(body: LoginBody): Promise<
   if (!row) {
     return { error: "No account matches that email or mobile number." };
   }
-  if (!passwordMatches(password, row.password_hash)) {
+  if (!(await passwordMatches(password, row.password_hash))) {
     return { error: "That password does not match this account." };
   }
-  if (!await ensureSupabaseAuthAccount("users", row, password)) {
-    return { error: "This customer account could not be linked to secure authentication." };
+  const authStatus = await ensureSupabaseAuthAccount("users", row, password);
+  const authProblem = authAccountProblem(authStatus);
+  if (authProblem) {
+    return { error: authProblem };
   }
   return {
     customer: {

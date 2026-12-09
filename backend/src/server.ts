@@ -55,11 +55,38 @@ import {
 } from "./partner.ts";
 import { createPartnerUser, createUser, type SignupBody } from "./signup.ts";
 import { PARTNER_PENDING_MESSAGE } from "./identity.ts";
+import { consumeRateLimit } from "./rateLimit.ts";
 
 const port = Number(process.env.PORT ?? 3000);
 const maxBodyBytes = 1024 * 1024;
 
 class PayloadTooLargeError extends Error {}
+
+function allowAuthAttempt(
+  req: IncomingMessage,
+  res: ServerResponse,
+  scope: string,
+  maxAttempts: number,
+): boolean {
+  const forwarded = req.headers["x-forwarded-for"];
+  const forwardedChain = (Array.isArray(forwarded) ? forwarded.join(",") : forwarded ?? "")
+    .split(",")
+    .map((address) => address.trim())
+    .filter(Boolean);
+  const clientAddress = forwardedChain[forwardedChain.length - 1] ?? req.socket.remoteAddress ?? "unknown";
+  const result = consumeRateLimit(`${scope}:${clientAddress}`, maxAttempts, 60_000);
+  if (result.allowed) {
+    return true;
+  }
+
+  send(
+    res,
+    429,
+    { error: "Too many authentication attempts. Please wait before trying again." },
+    { "retry-after": String(result.retryAfterSeconds) },
+  );
+  return false;
+}
 
 function send(
   res: ServerResponse,
@@ -204,6 +231,9 @@ async function readBody<T>(
 }
 
 async function handleSignup(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!allowAuthAttempt(req, res, "customer-signup", 10)) {
+    return;
+  }
   const body = await readBody(req, res, isSignupBody);
   if (!body) {
     return;
@@ -217,12 +247,8 @@ async function handleSignup(req: IncomingMessage, res: ServerResponse): Promise<
       return;
     }
     send(res, 201, {
-      token: createSessionToken(result.accountId, "customer"),
-      customer: {
-        name: [body.firstName, body.secondName, body.lastName].filter(Boolean).join(" "),
-        email: body.email?.trim().toLowerCase() ?? "",
-        phone: (body.phone ?? "").replace(/\D/g, ""),
-      },
+      emailVerificationRequired: result.emailVerificationRequired === true,
+      email: result.email ?? body.email?.trim().toLowerCase() ?? "",
     });
   } catch (error) {
     console.error("Signup request failed:", error);
@@ -231,6 +257,9 @@ async function handleSignup(req: IncomingMessage, res: ServerResponse): Promise<
 }
 
 async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!allowAuthAttempt(req, res, "customer-login", 5)) {
+    return;
+  }
   const body = await readBody(req, res, isLoginBody);
   if (!body) {
     return;
@@ -317,6 +346,9 @@ async function handleGooglePartnerShopSubmission(
 }
 
 async function handlePartnerSignup(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!allowAuthAttempt(req, res, "partner-signup", 10)) {
+    return;
+  }
   const body = await readBody(req, res, isSignupBody);
   if (!body) {
     return;
@@ -331,12 +363,8 @@ async function handlePartnerSignup(req: IncomingMessage, res: ServerResponse): P
     }
 
     send(res, 201, {
-      token: createSessionToken(result.accountId, "shop_owner"),
-      partner: {
-        name: [body.firstName, body.secondName, body.lastName].filter(Boolean).join(" "),
-        email: body.email?.trim().toLowerCase() ?? "",
-        phone: (body.phone ?? "").replace(/\D/g, ""),
-      },
+      emailVerificationRequired: result.emailVerificationRequired === true,
+      email: result.email ?? body.email?.trim().toLowerCase() ?? "",
     });
   } catch (error) {
     console.error("Partner signup request failed:", error);
@@ -345,6 +373,9 @@ async function handlePartnerSignup(req: IncomingMessage, res: ServerResponse): P
 }
 
 async function handlePartnerLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!allowAuthAttempt(req, res, "partner-login", 5)) {
+    return;
+  }
   const body = await readBody(req, res, isLoginBody);
   if (!body) {
     return;
@@ -367,6 +398,9 @@ async function handlePartnerLogin(req: IncomingMessage, res: ServerResponse): Pr
 }
 
 async function handleAdminLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!allowAuthAttempt(req, res, "admin-login", 5)) {
+    return;
+  }
   const body = await readBody(req, res, isLoginBody);
   if (!body) {
     return;

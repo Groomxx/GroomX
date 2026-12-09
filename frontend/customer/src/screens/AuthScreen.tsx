@@ -201,6 +201,12 @@ export function AuthScreen({
         setError(result.error);
         return;
       }
+      if ("emailVerificationRequired" in result) {
+        setLoginContact(result.email);
+        setNotice(`We sent a confirmation link to ${result.email}. Verify your email, then log in.`);
+        setMode("login");
+        return;
+      }
       await completeSignIn({ role: "customer", customer: result.customer, token: result.token });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save your account.");

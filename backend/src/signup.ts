@@ -1,4 +1,5 @@
-import { randomBytes, scryptSync } from "node:crypto";
+import { sendSignupConfirmation } from "./authEmail.ts";
+import { hashPassword } from "./passwords.ts";
 import { supabase } from "./supabase.ts";
 import { normalizeGroomXEmail, normalizeIndianPhone } from "./identity.ts";
 
@@ -20,6 +21,13 @@ type SignupValues = {
   password: string;
 };
 
+type SignupResult = {
+  accountId: string | null;
+  problem: string | null;
+  emailVerificationRequired?: boolean;
+  email?: string;
+};
+
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const indianPhonePattern = /^[6-9]\d{9}$/;
 
@@ -37,12 +45,6 @@ function passwordProblem(password: string, personal: string[]): string {
   }
   return "";
 }
-function hashPassword(password: string): string {
-  const salt = randomBytes(16).toString("hex");
-  const hash = scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${hash}`;
-}
-
 function prepareSignup(body: SignupBody): { values?: SignupValues; problem?: string } {
   const firstName = body.firstName?.trim() ?? "";
   const secondName = body.secondName?.trim() ?? "";
@@ -76,7 +78,7 @@ function prepareSignup(body: SignupBody): { values?: SignupValues; problem?: str
 async function insertAccount(
   body: SignupBody,
   table: "users" | "partner_accounts",
-): Promise<{ accountId: string | null; problem: string | null }> {
+): Promise<SignupResult> {
   const prepared = prepareSignup(body);
   if (!prepared.values) {
     return { accountId: null, problem: prepared.problem ?? "Check the signup details." };
@@ -106,10 +108,11 @@ async function insertAccount(
     return { accountId: null, problem: "This phone number is already associated with an account." };
   }
 
+  const passwordHash = await hashPassword(values.password);
   const { data: authData, error: authError } = await supabase.auth.admin.createUser({
     email: values.email,
     password: values.password,
-    email_confirm: true,
+    email_confirm: false,
     user_metadata: {
       groomx_role: table === "users" ? "customer" : "partner",
       first_name: values.firstName,
@@ -132,7 +135,7 @@ async function insertAccount(
     .insert({
       email: values.email,
       phone: values.phone,
-      password_hash: hashPassword(values.password),
+      password_hash: passwordHash,
       is_verified: false,
       first_name: values.firstName,
       second_name: values.secondName.length > 0 ? values.secondName : null,
@@ -162,17 +165,38 @@ async function insertAccount(
     return { accountId: null, problem: `Could not save the account. Check the ${table} table setup, then try again.` };
   }
 
-  return { accountId: data.id, problem: null };
+  if (!await sendSignupConfirmation(values.email)) {
+    const { error: accountCleanupError } = await supabase.from(table).delete().eq("id", data.id);
+    const { error: authCleanupError } = await supabase.auth.admin.deleteUser(authData.user.id);
+    if (accountCleanupError || authCleanupError) {
+      console.error("Could not clean up signup after verification email failure:", {
+        accountCode: accountCleanupError?.code,
+        authCode: authCleanupError?.code,
+      });
+      return {
+        accountId: null,
+        problem: "Registration could not be completed. Contact support before trying again.",
+      };
+    }
+    return { accountId: null, problem: "Could not send a verification email. Please try again." };
+  }
+
+  return {
+    accountId: data.id,
+    problem: null,
+    emailVerificationRequired: true,
+    email: values.email,
+  };
 }
 
 export async function createUser(
   body: SignupBody,
-): Promise<{ accountId: string | null; problem: string | null }> {
+): Promise<SignupResult> {
   return insertAccount(body, "users");
 }
 
 export async function createPartnerUser(
   body: SignupBody,
-): Promise<{ accountId: string | null; problem: string | null }> {
+): Promise<SignupResult> {
   return insertAccount(body, "partner_accounts");
 }

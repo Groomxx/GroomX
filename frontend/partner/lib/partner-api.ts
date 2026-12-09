@@ -221,6 +221,11 @@ type AccountResponse = {
   };
 };
 
+type SignupEmailVerificationResponse = {
+  emailVerificationRequired: true;
+  email: string;
+};
+
 async function request<T>(
   path: string,
   token?: string,
@@ -263,18 +268,8 @@ async function request<T>(
   return payload as T;
 }
 
-export function signUpPartner(input: PartnerAccountInput): Promise<AccountResponse> {
-  return request<AccountResponse>("/partner/signup", undefined, input).then(async (result) => {
-    const supabase = getSupabaseClient();
-    if (!supabase) {
-      throw new Error("Supabase Auth is not configured in this app build.");
-    }
-    const { error } = await supabase.auth.signInWithPassword({ email: result.partner.email, password: input.password });
-    if (error) {
-      throw new Error("Your Partner account was created, but secure sign-in could not be established. Please log in.");
-    }
-    return result;
-  });
+export function signUpPartner(input: PartnerAccountInput): Promise<SignupEmailVerificationResponse> {
+  return request<SignupEmailVerificationResponse>("/partner/signup", undefined, input);
 }
 
 export function logInPartner(input: {

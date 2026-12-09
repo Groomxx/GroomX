@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file=.env --experimental-strip-types src/server.ts",
-    "connect": "node --env-file=.env --experimental-strip-types src/connect.ts"
+    "connect": "node --env-file=.env --experimental-strip-types src/connect.ts",
+    "test": "node --experimental-strip-types --test src/security.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.86.0"

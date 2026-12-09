@@ -7,4 +7,10 @@ if (!url || !key) {
   throw new Error("Add SUPABASE_URL and the server-only SUPABASE_SECRET_KEY to backend/.env");
 }
 
-export const supabase = createClient(url, key);
+export const supabase = createClient(url, key, {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+  },
+});

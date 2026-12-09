@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -8,6 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import type { ImagePickerAsset } from "expo-image-picker";
 import * as Location from "expo-location";
 import {
   PARTNER_TERMS_CLOSING,
@@ -19,6 +21,7 @@ import {
   type ServiceAudience,
   type ShopApplicationInput,
 } from "../lib/partner-api";
+import { pickShopPhotoAssets } from "../lib/shop-photos";
 import { useTheme, type AppColors } from "../../customer/src/ui/theme";
 
 type ShopApplicationFormProps = {
@@ -29,6 +32,8 @@ type ShopApplicationFormProps = {
   termsAccepted: boolean;
   onChange: (shop: ShopApplicationInput) => void;
   onTermsAcceptedChange: (accepted: boolean) => void;
+  photos: ImagePickerAsset[];
+  onPhotosChange: (photos: ImagePickerAsset[]) => void;
   onSubmit: () => void;
 };
 
@@ -48,6 +53,8 @@ export function ShopApplicationForm({
   termsAccepted,
   onChange,
   onTermsAcceptedChange,
+  photos,
+  onPhotosChange,
   onSubmit,
 }: ShopApplicationFormProps) {
   const { colors } = useTheme();
@@ -56,6 +63,8 @@ export function ShopApplicationForm({
   const [locationLoading, setLocationLoading] = useState(false);
   const [termsVisible, setTermsVisible] = useState(false);
   const [termsRead, setTermsRead] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [photoLoading, setPhotoLoading] = useState(false);
   const inputStyle = [styles.input];
   const location =
     shop.latitude && shop.longitude
@@ -160,6 +169,19 @@ export function ShopApplicationForm({
     }
   }
 
+  async function selectPhotos() {
+    setPhotoError("");
+    setPhotoLoading(true);
+    try {
+      const selected = await pickShopPhotoAssets(photos.length);
+      onPhotosChange([...photos, ...selected]);
+    } catch (reason) {
+      setPhotoError(reason instanceof Error ? reason.message : "Could not read the selected shop photos.");
+    } finally {
+      setPhotoLoading(false);
+    }
+  }
+
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.sectionHeading}>Shop details</Text>
@@ -188,6 +210,13 @@ export function ShopApplicationForm({
           );
         })}
       </View>
+      <TextInput
+        value={shop.phone}
+        onChangeText={(value) => updateField("phone", value)}
+        placeholder="Shop contact number"
+        keyboardType="phone-pad"
+        style={inputStyle}
+      />
       <TextInput value={shop.address} onChangeText={(value) => updateField("address", value)} placeholder="Street address" style={inputStyle} />
       <TextInput value={shop.area} onChangeText={(value) => updateField("area", value)} placeholder="Area / locality" style={inputStyle} />
       <TextInput value={shop.city} onChangeText={(value) => updateField("city", value)} placeholder="City" style={inputStyle} />
@@ -195,8 +224,36 @@ export function ShopApplicationForm({
       <TextInput value={shop.postalCode} onChangeText={(value) => updateField("postalCode", value)} placeholder="6-digit PIN code" keyboardType="number-pad" maxLength={6} style={inputStyle} />
       <TextInput value={shop.priceFrom} onChangeText={(value) => updateField("priceFrom", value)} placeholder="Starting price in rupees" keyboardType="number-pad" style={inputStyle} />
       <TextInput value={shop.bookingCapacity} onChangeText={(value) => updateField("bookingCapacity", value)} placeholder="Simultaneous appointments (chairs/barbers)" keyboardType="number-pad" maxLength={2} style={inputStyle} />
-      <TextInput value={shop.photoUrl} onChangeText={(value) => updateField("photoUrl", value)} placeholder="Shop photo URL (optional, https)" autoCapitalize="none" style={inputStyle} />
       <Text style={styles.hint}>This is the maximum number of appointments your available chairs/barbers can handle at the same time.</Text>
+
+      <Text style={styles.sectionHeading}>Shop photos</Text>
+      <Text style={styles.hint}>Choose up to four JPG, PNG, or WebP images. Each photo can be up to 10 MB. Photos are optional.</Text>
+      <Pressable
+        accessibilityRole="button"
+        disabled={photoLoading || photos.length >= 4}
+        onPress={() => void selectPhotos()}
+        style={[styles.locationButton, (photoLoading || photos.length >= 4) && styles.disabled]}
+      >
+        <Text style={styles.addButtonText}>{photoLoading ? "Checking photos..." : `Choose photos (${photos.length}/4)`}</Text>
+      </Pressable>
+      {photoError ? <Text style={styles.error}>{photoError}</Text> : null}
+      {photos.length > 0 ? (
+        <View style={styles.photoGrid}>
+          {photos.map((photo, index) => (
+            <View key={`${photo.uri}-${index}`} style={styles.photoPreview}>
+              <Image source={{ uri: photo.uri }} style={styles.photoImage} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Remove shop photo ${index + 1}`}
+                onPress={() => onPhotosChange(photos.filter((_, photoIndex) => photoIndex !== index))}
+                style={styles.removePhoto}
+              >
+                <Text style={styles.removePhotoText}>Remove</Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       <Text style={styles.sectionHeading}>Services and prices</Text>
       <Text style={styles.hint}>Add the services customers can book, with duration, price, and customer group.</Text>
@@ -524,6 +581,30 @@ function createFormStyles(colors: AppColors) {
   addButtonText: {
     color: colors.accent,
     fontSize: 14,
+    fontWeight: "700",
+  },
+  photoGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  photoPreview: {
+    width: 130,
+    gap: 6,
+  },
+  photoImage: {
+    width: 130,
+    height: 96,
+    borderRadius: 10,
+    backgroundColor: colors.pressed,
+  },
+  removePhoto: {
+    alignSelf: "flex-start",
+    paddingVertical: 4,
+  },
+  removePhotoText: {
+    color: colors.mode === "dark" ? "#F28B82" : "#9B2C2C",
+    fontSize: 13,
     fontWeight: "700",
   },
   hoursHeader: {

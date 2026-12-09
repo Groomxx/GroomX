@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StatusBar } from "expo-status-bar";
-import { BackHandler, Platform, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import * as Updates from "expo-updates";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
@@ -53,6 +53,8 @@ function AppRoot() {
   const [customer, setCustomer] = useState<SignedInCustomer | null>(null);
   const [customerToken, setCustomerToken] = useState("");
   const [partnerDisplayName, setPartnerDisplayName] = useState("");
+  const [partnerInitialToken, setPartnerInitialToken] = useState("");
+  const [partnerRegistrationSubmitted, setPartnerRegistrationSubmitted] = useState(false);
   const [googleOnboarding, setGoogleOnboarding] = useState<{
     profile: GoogleProfile;
     role: "customer" | "partner" | null;
@@ -70,7 +72,7 @@ function AppRoot() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(Boolean(initialGoogleCallback.error));
   const [partnerOpen, setPartnerOpen] = useState(false);
-  const [partnerInitialMode, setPartnerInitialMode] = useState<"login" | "signup">("login");
+  const [partnerInitialMode, setPartnerInitialMode] = useState<"login" | "signup" | "application" | "pending">("login");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [adminLoginOnly, setAdminLoginOnly] = useState(false);
@@ -187,6 +189,7 @@ function AppRoot() {
         }
         if (result.status === "customer") {
           setPartnerOpen(false);
+          await deleteSession("groomx-partner-session");
           await setSession(
             "groomx-customer-session",
             JSON.stringify({ customer: result.customer, token: result.token }),
@@ -199,10 +202,40 @@ function AppRoot() {
             setGoogleOnboarding(null);
           }
         } else if (result.status === "partner") {
+          await deleteSession("groomx-customer-session");
           await setSession("groomx-partner-session", result.token);
           if (active) {
+            setPartnerInitialToken(result.token);
             setPartnerDisplayName(result.partner.name);
             setPartnerInitialMode("login");
+            setPartnerOpen(true);
+            setLoginOpen(false);
+            setGoogleOnboarding(null);
+          }
+        } else if (result.status === "partner_onboarding") {
+          await deleteSession("groomx-customer-session");
+          await setSession("groomx-partner-session", result.token);
+          if (active) {
+            setPartnerInitialToken(result.token);
+            setPartnerDisplayName(result.partner.name);
+            setGoogleOnboarding({
+              profile: {
+                email: result.partner.email,
+                name: result.partner.name,
+                avatarUrl: null,
+              },
+              role: "partner",
+            });
+            setPartnerInitialMode("application");
+            setPartnerOpen(true);
+            setLoginOpen(false);
+          }
+        } else if (result.status === "partner_pending") {
+          await setSession("groomx-partner-session", result.token);
+          if (active) {
+            setPartnerInitialToken(result.token);
+            setPartnerDisplayName(result.partner.name);
+            setPartnerInitialMode("pending");
             setPartnerOpen(true);
             setLoginOpen(false);
             setGoogleOnboarding(null);
@@ -216,7 +249,8 @@ function AppRoot() {
             role: result.role,
           });
           if (result.role === "partner") {
-            setPartnerInitialMode("signup");
+            setPartnerInitialToken("");
+            setPartnerInitialMode("application");
             setPartnerOpen(true);
           }
         } else {
@@ -282,6 +316,28 @@ function AppRoot() {
     return () => {
       active = false;
       subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function restorePartnerRoute() {
+      const savedToken = await getSession("groomx-partner-session");
+      if (!savedToken || !active) return;
+      const supabase = getSupabaseClient();
+      const { data } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+      const providers = data.session?.user.app_metadata.providers ?? [];
+      if (data.session?.user.app_metadata.provider === "google" || providers.includes("google")) {
+        return;
+      }
+      setPartnerInitialMode("login");
+      setPartnerOpen(true);
+    }
+    void restorePartnerRoute().catch((error: unknown) => {
+      console.error("Could not restore the Partner route:", error);
+    });
+    return () => {
+      active = false;
     };
   }, []);
 
@@ -419,6 +475,7 @@ function AppRoot() {
   function logout() {
     void getSupabaseClient()?.auth.signOut();
     void deleteSession("groomx-customer-session");
+    void deleteSession("groomx-partner-session");
     setSignedIn(false);
     setCustomer(null);
     setCustomerToken("");
@@ -498,7 +555,8 @@ function AppRoot() {
             await persistGoogleOnboardingRole(role);
             setGoogleOnboarding((current) => current ? { ...current, role } : current);
             if (role === "partner") {
-              setPartnerInitialMode("signup");
+              setPartnerInitialToken("");
+              setPartnerInitialMode("application");
               setPartnerOpen(true);
             }
           } catch (reason) {
@@ -528,13 +586,15 @@ function AppRoot() {
         onBack={() => setGoogleOnboarding((current) => current ? { ...current, role: null } : current)}
         onPartnerSignup={() => {
           setGoogleOnboarding((current) => current ? { ...current, role: "partner" } : current);
-          setPartnerInitialMode("signup");
+          setPartnerInitialToken("");
+          setPartnerInitialMode("application");
           setPartnerOpen(true);
         }}
         onSuccess={async (result) => {
           if (result.role !== "customer") {
             throw new Error("The selected GroomX role could not be created.");
           }
+          await deleteSession("groomx-partner-session");
           await setSession(
             "groomx-customer-session",
             JSON.stringify({ customer: result.customer, token: result.token }),
@@ -557,17 +617,23 @@ function AppRoot() {
           );
         }}
         initialMode={partnerInitialMode}
+        initialPartnerToken={partnerInitialToken}
         googleRegistration={
           googleOnboarding?.role === "partner" ? googleOnboarding.profile : undefined
         }
         initialPartnerName={partnerDisplayName}
-        onGoogleRegistered={() => setGoogleOnboarding(null)}
+        onRegistrationSubmitted={async () => {
+          setGoogleOnboarding(null);
+          setPartnerInitialMode("pending");
+          setPartnerRegistrationSubmitted(true);
+        }}
         onRequestLogin={() => {
           setPartnerOpen(false);
           setLoginOpen(true);
         }}
         onLogout={() => {
           void getSupabaseClient()?.auth.signOut();
+          void deleteSession("groomx-partner-session");
           setPartnerOpen(false);
           setPartnerDisplayName("");
           setSignedIn(false);
@@ -616,8 +682,14 @@ function AppRoot() {
           setPartnerInitialMode("signup");
           setPartnerOpen(true);
         }}
+        onPartnerPending={() => {
+          setLoginOpen(false);
+          setPartnerInitialMode("pending");
+          setPartnerOpen(true);
+        }}
         onSuccess={async (result) => {
           if (result.role === "customer") {
+            await deleteSession("groomx-partner-session");
             await setSession(
               "groomx-customer-session",
               JSON.stringify({ customer: result.customer, token: result.token }),
@@ -626,10 +698,13 @@ function AppRoot() {
             setCustomer(result.customer);
             setCustomerToken(result.token);
           } else if (result.role === "partner") {
+            await deleteSession("groomx-customer-session");
             await setSession("groomx-partner-session", result.token);
             setPartnerInitialMode("login");
             setPartnerOpen(true);
           } else {
+            await deleteSession("groomx-customer-session");
+            await deleteSession("groomx-partner-session");
             await setSession("groomx-admin-session", result.token);
             setAdminOpen(true);
           }
@@ -697,6 +772,34 @@ function AppRoot() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar style={colors.mode === "dark" ? "light" : "dark"} />
       {screen}
+      <Modal
+        transparent
+        visible={partnerRegistrationSubmitted}
+        animationType="fade"
+        onRequestClose={() => setPartnerRegistrationSubmitted(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.line }]}>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Registration submitted</Text>
+            <Text style={[styles.modalMessage, { color: colors.muted }]}>
+              Your GroomX Partner registration has been submitted successfully!
+
+              {"\n\n"}Your partner account and shop details are now under review by our admin team.
+
+              {"\n\n"}You will be able to access your Partner Dashboard once your account has been approved.
+
+              {"\n\n"}Thank you for joining GroomX!
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setPartnerRegistrationSubmitted(false)}
+              style={[styles.modalButton, { backgroundColor: colors.accent }]}
+            >
+              <Text style={[styles.modalButtonText, { color: colors.accentText }]}>Return to GroomX</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -754,5 +857,39 @@ const styles = StyleSheet.create({
   centered: {
     alignItems: "center",
     justifyContent: "center",
+  },
+  modalBackdrop: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+    backgroundColor: "rgba(0, 0, 0, 0.6)",
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 480,
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 24,
+    gap: 16,
+  },
+  modalTitle: {
+    fontSize: 22,
+    fontWeight: "800",
+  },
+  modalMessage: {
+    fontSize: 15,
+    lineHeight: 23,
+  },
+  modalButton: {
+    borderRadius: 12,
+    minHeight: 48,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 16,
+  },
+  modalButtonText: {
+    fontSize: 15,
+    fontWeight: "700",
   },
 });

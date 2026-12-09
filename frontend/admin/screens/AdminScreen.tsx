@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -16,11 +17,13 @@ import { BackLink } from "../../customer/src/ui/Screen";
 import { pageWidth } from "../../customer/src/ui/layout";
 import { deleteSession, getSession } from "../../shared/sessionStorage";
 import {
+  approvePartnerAccount,
   approveShopApplication,
   getAdminBusinesses,
   getAdminCustomers,
   getAdminDashboardSummary,
   getAdminPartners,
+  getPendingPartnerApplications,
   getPendingShopApplications,
   type AdminAccount,
   type AdminBusiness,
@@ -54,11 +57,13 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
   const [section, setSection] = useState<AdminSection>("overview");
   const [summary, setSummary] = useState<AdminDashboardSummary | null>(null);
   const [shops, setShops] = useState<AdminShopApplication[]>([]);
+  const [partnerApplications, setPartnerApplications] = useState<AdminAccount[]>([]);
   const [directory, setDirectory] = useState<DirectoryPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState(true);
   const [page, setPage] = useState(1);
   const [updatingShopId, setUpdatingShopId] = useState("");
+  const [updatingPartnerId, setUpdatingPartnerId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -69,6 +74,15 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
     ]);
     setSummary(nextSummary);
     setShops(applications.shops);
+  }
+
+  async function loadPartnerApplications(accessToken: string) {
+    try {
+      const pendingPartners = await getPendingPartnerApplications(accessToken);
+      setPartnerApplications(pendingPartners.partners);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not load Partner applications.");
+    }
   }
 
   async function loadDirectory(accessToken: string, nextSection: AdminSection, nextPage: number) {
@@ -137,6 +151,9 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
       setLoading(true);
       try {
         await loadDashboard(token);
+        if (section === "applications") {
+          await loadPartnerApplications(token);
+        }
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "Could not refresh the admin dashboard.");
       } finally {
@@ -154,6 +171,9 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
     setNotice("");
     if (nextSection === "customers" || nextSection === "partners" || nextSection === "businesses") {
       void loadDirectory(token, nextSection, 1);
+    } else if (nextSection === "applications") {
+      setLoading(true);
+      void loadPartnerApplications(token).finally(() => setLoading(false));
     }
   }
 
@@ -179,11 +199,37 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
     }
   }
 
+  async function approvePartner(partner: AdminAccount) {
+    setError("");
+    setNotice("");
+    setUpdatingPartnerId(partner.id);
+    try {
+      await approvePartnerAccount(token, partner.id);
+      setNotice(`${partner.name} is approved to access the Partner dashboard.`);
+      setPartnerApplications((current) => current.filter((item) => item.id !== partner.id));
+      setShops((current) => current.map((shop) =>
+        shop.owner.id === partner.id
+          ? { ...shop, owner: { ...shop.owner, isVerified: true } }
+          : shop,
+      ));
+      try {
+        setDirectory(await getAdminPartners(token, page));
+      } catch {
+        setError("Partner was approved, but the directory could not be refreshed.");
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not approve this Partner account.");
+    } finally {
+      setUpdatingPartnerId("");
+    }
+  }
+
   async function signOut() {
     await deleteSession(sessionKey);
     setToken("");
     setSummary(null);
     setShops([]);
+    setPartnerApplications([]);
     setDirectory(null);
     setSection("overview");
     setError("");
@@ -331,6 +377,36 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
 
               {section === "applications" ? (
                 <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+                  {partnerApplications.length > 0 ? (
+                    <>
+                      <Text style={[styles.sectionTitle, { color: colors.text }]}>Partner access applications</Text>
+                      {partnerApplications.map((partner) => (
+                        <View key={`partner-${partner.id}`} style={[styles.card, { backgroundColor: colors.card, borderColor: colors.line }]}>
+                          <View style={styles.sectionHeading}>
+                            <Text style={[styles.shopName, styles.flex, { color: colors.text }]}>{partner.name}</Text>
+                            <Text style={[styles.badge, { color: colors.muted, backgroundColor: colors.surface }]}>PENDING</Text>
+                          </View>
+                          <Text style={[styles.detail, { color: colors.muted }]}>
+                            {partner.email} · {partner.phone}
+                          </Text>
+                          <Text style={[styles.detail, { color: colors.muted }]}>
+                            {partner.shopCount ?? 0} shop application{partner.shopCount === 1 ? "" : "s"} · Submitted {new Date(partner.createdAt).toLocaleDateString()}
+                          </Text>
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={() => void approvePartner(partner)}
+                            disabled={updatingPartnerId === partner.id}
+                            style={[styles.approveButton, { backgroundColor: colors.accent }, updatingPartnerId === partner.id && styles.disabled]}
+                          >
+                            <Text style={[styles.approveText, { color: colors.accentText }]}>
+                              {updatingPartnerId === partner.id ? "Approving..." : "Approve partner access"}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ))}
+                    </>
+                  ) : null}
+                  <Text style={[styles.sectionTitle, { color: colors.text }]}>Shop applications</Text>
                   {shops.length === 0 && !loading ? (
                     <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.line }]}>
                       <MaterialCommunityIcons name="check-circle-outline" size={22} color={colors.accent} />
@@ -358,8 +434,17 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
                         Starting price: ₹{shop.priceFrom} · Simultaneous bookings: {shop.bookingCapacity}{"\n"}
                         Location: {shop.latitude}, {shop.longitude}
                       </Text>
-                      {shop.photoUrl ? (
-                        <Text style={[styles.detail, { color: colors.muted }]}>Photo: {shop.photoUrl}</Text>
+                      {shop.photoUrls.length > 0 || shop.photoUrl ? (
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoRow}>
+                          {(shop.photoUrls.length > 0 ? shop.photoUrls : [shop.photoUrl]).map((photoUrl, index) => (
+                            <Image
+                              key={`${shop.id}-photo-${index}`}
+                              source={{ uri: photoUrl ?? undefined }}
+                              accessibilityLabel={`${shop.name} shop photo ${index + 1}`}
+                              style={styles.applicationPhoto}
+                            />
+                          ))}
+                        </ScrollView>
                       ) : null}
                       <Text style={[styles.sectionLabel, { color: colors.text }]}>Services</Text>
                       {shop.services.map((service, index) => (
@@ -383,6 +468,25 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
                           {updatingShopId === shop.id ? "Approving..." : "Approve & publish"}
                         </Text>
                       </Pressable>
+                      {!shop.owner.isVerified ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => void approvePartner({
+                            id: shop.owner.id,
+                            name: shop.owner.name,
+                            email: shop.owner.email,
+                            phone: shop.owner.phone,
+                            createdAt: shop.submittedAt,
+                            isVerified: false,
+                          })}
+                          disabled={updatingPartnerId === shop.owner.id}
+                          style={[styles.approveButton, { backgroundColor: colors.accent }, updatingPartnerId === shop.owner.id && styles.disabled]}
+                        >
+                          <Text style={[styles.approveText, { color: colors.accentText }]}>
+                            {updatingPartnerId === shop.owner.id ? "Approving..." : "Approve partner access"}
+                          </Text>
+                        </Pressable>
+                      ) : null}
                     </View>
                   ))}
                 </ScrollView>
@@ -409,6 +513,29 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
                           ]}>
                             {item.status === "verified" ? "APPROVED" : item.status.toUpperCase()}
                           </Text>
+                        ) : section === "partners" && "isVerified" in item ? (
+                          <Text style={[
+                            styles.badge,
+                            { color: item.isVerified ? colors.accent : colors.muted, backgroundColor: colors.surface },
+                          ]}>
+                            {item.isVerified ? "VERIFIED" : "NOT VERIFIED"}
+                          </Text>
+                        ) : null}
+                        {section === "partners" && "isVerified" in item && !item.isVerified ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={() => void approvePartner(item)}
+                            disabled={updatingPartnerId === item.id}
+                            style={[
+                              styles.approveButton,
+                              { backgroundColor: colors.accent },
+                              updatingPartnerId === item.id && styles.disabled,
+                            ]}
+                          >
+                            <Text style={[styles.approveText, { color: colors.accentText }]}>
+                              {updatingPartnerId === item.id ? "Approving..." : "Approve partner"}
+                            </Text>
+                          </Pressable>
                         ) : null}
                       </View>
                       {"status" in item ? (
@@ -556,6 +683,8 @@ const styles = StyleSheet.create({
   badge: { borderRadius: 999, fontSize: 10, fontWeight: "800", overflow: "hidden", paddingHorizontal: 9, paddingVertical: 5 },
   detail: { fontSize: 13, lineHeight: 19 },
   sectionLabel: { fontSize: 14, fontWeight: "700", marginTop: 5 },
+  photoRow: { gap: 8, paddingVertical: 4 },
+  applicationPhoto: { borderRadius: 10, height: 110, width: 140 },
   emptyCard: { alignItems: "center", borderWidth: 1, borderRadius: 14, flexDirection: "row", gap: 10, padding: 14 },
   emptyText: { flex: 1, fontSize: 14, lineHeight: 20 },
   directoryCount: { fontSize: 13, fontWeight: "600" },

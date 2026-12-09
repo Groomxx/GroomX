@@ -5,7 +5,9 @@ import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
 import { loginAccount, saveSignup, type SignedInCustomer } from "../data/account";
 import { logInAdmin } from "../../../admin/lib/admin-api";
-import { logInPartner } from "../../../partner/lib/partner-api";
+import { logInPartner, PARTNER_PENDING_ERROR } from "../../../partner/lib/partner-api";
+import { normalizeIndianPhone } from "../../../shared/identity";
+import { getSupabaseClient } from "../../../shared/supabase";
 import {
   beginGoogleSignIn,
   registerGoogleProfile,
@@ -24,6 +26,7 @@ type AuthScreenProps = {
   initialMode?: "login" | "signup";
   onBack: () => void;
   onPartnerSignup: () => void;
+  onPartnerPending?: () => void;
   onSuccess: (result: AuthSuccess) => void | Promise<void>;
   googleRegistration?: GoogleProfile;
   initialNotice?: string;
@@ -72,6 +75,7 @@ export function AuthScreen({
   initialMode = "signup",
   onBack,
   onPartnerSignup,
+  onPartnerPending,
   onSuccess,
   googleRegistration,
   initialNotice,
@@ -134,7 +138,7 @@ export function AuthScreen({
   }, [googleLoading]);
 
   async function submit() {
-    const digits = phone.replace(/\D/g, "");
+    const digits = normalizeIndianPhone(phone);
     if (firstName.trim().length < 2) {
       setError("Enter your first name.");
       return;
@@ -143,8 +147,8 @@ export function AuthScreen({
       setError("Enter your last name.");
       return;
     }
-    if (digits.length < 10) {
-      setError("Enter a 10-digit mobile number.");
+    if (!/^[6-9]\d{9}$/.test(digits)) {
+      setError("Enter a valid 10-digit Indian mobile number.");
       return;
     }
     if (!emailPattern.test(email.trim())) {
@@ -222,10 +226,10 @@ export function AuthScreen({
   }
 
   async function login() {
-    const digits = loginContact.replace(/\D/g, "");
+    const digits = normalizeIndianPhone(loginContact);
     const emailValue = loginContact.trim();
     const emailOk = emailPattern.test(emailValue);
-    const phoneOk = digits.length >= 10;
+    const phoneOk = /^[6-9]\d{9}$/.test(digits);
     if (adminLoginOnly) {
       if (!emailOk) {
         setError("Enter a valid admin email.");
@@ -295,11 +299,16 @@ export function AuthScreen({
         }
       }
 
+      if (failures.includes(PARTNER_PENDING_ERROR)) {
+        onPartnerPending?.();
+        return;
+      }
       if (matches.length === 1) {
         await completeSignIn(matches[0]);
         return;
       }
       if (matches.length > 1) {
+        await getSupabaseClient()?.auth.signOut();
         setError("These details match more than one GroomX account. Contact support to resolve the account conflict.");
         return;
       }

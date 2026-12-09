@@ -14,13 +14,16 @@ export type AdminShopApplication = {
   priceFrom: number;
   bookingCapacity: number;
   photoUrl: string | null;
+  photoUrls: string[];
   latitude: number;
   longitude: number;
   submittedAt: string;
   owner: {
+    id: string;
     name: string;
     email: string;
     phone: string;
+    isVerified: boolean;
   };
   services: {
     name: string;
@@ -51,6 +54,8 @@ export type AdminAccount = {
   email: string;
   phone: string;
   createdAt: string;
+  isVerified?: boolean;
+  shopCount?: number;
 };
 
 export type AdminBusiness = {
@@ -135,6 +140,15 @@ export function getPendingShopApplications(
   return request<{ shops: AdminShopApplication[] }>("/admin/shops", token);
 }
 
+export function getPendingPartnerApplications(
+  token: string,
+): Promise<{ partners: (AdminAccount & { shopCount: number })[] }> {
+  return request<{ partners: (AdminAccount & { shopCount: number })[] }>(
+    "/admin/partner-applications",
+    token,
+  );
+}
+
 export function getAdminDashboardSummary(token: string): Promise<AdminDashboardSummary> {
   return request<AdminDashboardSummary>("/admin/dashboard", token);
 }
@@ -163,6 +177,15 @@ export function getAdminBusinesses(
 export function approveShopApplication(token: string, shopId: string): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(
     `/admin/shops/${encodeURIComponent(shopId)}/approve`,
+    token,
+    undefined,
+    "POST",
+  );
+}
+
+export function approvePartnerAccount(token: string, partnerId: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(
+    `/admin/partners/${encodeURIComponent(partnerId)}/approve`,
     token,
     undefined,
     "POST",

@@ -1,5 +1,6 @@
 import { randomBytes, scryptSync } from "node:crypto";
 import { supabase } from "./supabase.ts";
+import { normalizeGroomXEmail, normalizeIndianPhone } from "./identity.ts";
 
 export type SignupBody = {
   firstName?: string;
@@ -20,6 +21,7 @@ type SignupValues = {
 };
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const indianPhonePattern = /^[6-9]\d{9}$/;
 
 function passwordProblem(password: string, personal: string[]): string {
   if (password.length < 8) {
@@ -45,8 +47,8 @@ function prepareSignup(body: SignupBody): { values?: SignupValues; problem?: str
   const firstName = body.firstName?.trim() ?? "";
   const secondName = body.secondName?.trim() ?? "";
   const lastName = body.lastName?.trim() ?? "";
-  const email = body.email?.trim().toLowerCase() ?? "";
-  const phone = (body.phone ?? "").replace(/\D/g, "");
+  const email = normalizeGroomXEmail(body.email ?? "");
+  const phone = normalizeIndianPhone(body.phone ?? "");
   const password = body.password ?? "";
 
   if (firstName.length < 2) {
@@ -55,8 +57,8 @@ function prepareSignup(body: SignupBody): { values?: SignupValues; problem?: str
   if (lastName.length < 2) {
     return { problem: "Enter your last name." };
   }
-  if (phone.length < 10) {
-    return { problem: "Enter a 10-digit mobile number." };
+  if (!indianPhonePattern.test(phone)) {
+    return { problem: "Enter a valid 10-digit Indian mobile number." };
   }
   if (!emailPattern.test(email)) {
     return { problem: "Enter a valid email." };
@@ -81,10 +83,33 @@ async function insertAccount(
   }
 
   const values = prepared.values;
+  const [customerEmail, partnerEmail, customerPhone, partnerPhone] = await Promise.all([
+    supabase.from("users").select("id").ilike("email", values.email).maybeSingle(),
+    supabase.from("partner_accounts").select("id").ilike("email", values.email).maybeSingle(),
+    supabase.from("users").select("id").eq("phone", values.phone).maybeSingle(),
+    supabase.from("partner_accounts").select("id").eq("phone", values.phone).maybeSingle(),
+  ]);
+  if ([customerEmail, partnerEmail, customerPhone, partnerPhone].some((result) => result.error)) {
+    console.error("Could not check account email and phone uniqueness before signup.");
+    return { accountId: null, problem: "Could not verify these account details. Please try again." };
+  }
+  if (customerEmail.data || partnerEmail.data) {
+    const existingRole = partnerEmail.data ? "Partner" : "Customer";
+    return {
+      accountId: null,
+      problem: table === (partnerEmail.data ? "partner_accounts" : "users")
+        ? `This email address is already registered as a ${existingRole}. Please log in instead.`
+        : `This email is already registered as a ${existingRole}. Please log in using that account.`,
+    };
+  }
+  if (customerPhone.data || partnerPhone.data) {
+    return { accountId: null, problem: "This phone number is already associated with an account." };
+  }
+
   const { data: authData, error: authError } = await supabase.auth.admin.createUser({
     email: values.email,
     password: values.password,
-    email_confirm: false,
+    email_confirm: true,
     user_metadata: {
       groomx_role: table === "users" ? "customer" : "partner",
       first_name: values.firstName,
@@ -92,8 +117,11 @@ async function insertAccount(
     },
   });
   if (authError || !authData.user) {
-    if (authError?.code === "email_exists" || authError?.status === 422) {
-      return { accountId: null, problem: "An account with this email or mobile number already exists." };
+    if (authError?.code === "email_exists" || authError?.message.toLowerCase().includes("already registered")) {
+      return {
+        accountId: null,
+        problem: "This email address is already registered with GroomX sign-in. Please log in or continue with Google.",
+      };
     }
     console.error(`Supabase Auth account creation failed: ${authError?.code ?? ""} ${authError?.message ?? ""}`);
     return { accountId: null, problem: "Could not create the authentication account. Please try again." };
@@ -116,8 +144,18 @@ async function insertAccount(
     .single();
 
   if (error) {
-    await supabase.auth.admin.deleteUser(authData.user.id);
+    const { error: cleanupError } = await supabase.auth.admin.deleteUser(authData.user.id);
+    if (cleanupError) {
+      console.error(`Could not clean up Auth user after failed profile registration: ${cleanupError.message}`);
+      return { accountId: null, problem: "Registration could not be completed. Contact support before trying again." };
+    }
     if (error.code === "23505") {
+      if (error.message.toLowerCase().includes("phone")) {
+        return { accountId: null, problem: "This phone number is already associated with an account." };
+      }
+      if (error.message.toLowerCase().includes("email")) {
+        return { accountId: null, problem: "This email address is already associated with an account." };
+      }
       return { accountId: null, problem: "An account with this email or mobile number already exists." };
     }
     console.log(`signup save failed: ${error.code ?? ""} ${error.message}`);

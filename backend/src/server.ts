@@ -1,11 +1,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createSessionToken, readSessionToken } from "./authToken.ts";
 import {
+  approvePartnerAccount,
   approveShopApplication,
   getAdminDashboardSummary,
   listAdminBusinesses,
   listAdminCustomers,
   listAdminPartners,
+  listPendingPartnerApplications,
   listPendingShopApplications,
 } from "./admin.ts";
 import { getPartnerAnalytics, type AnalyticsPreset } from "./analytics.ts";
@@ -32,21 +34,27 @@ import {
   findCustomer,
   findPartner,
   getCustomerAccountProfile,
+  getPartnerAccountProfile,
   type LoginBody,
 } from "./login.ts";
 import {
   registerGoogleProfile,
   resolveGoogleAccount,
+  submitGooglePartnerShop,
 } from "./googleAuth.ts";
 import {
   createShopApplication,
+  deleteIncompletePartnerShop,
   listOwnerShops,
   listVerifiedShops,
+  removeUnattachedPartnerShopPhotos,
+  savePartnerShopPhotos,
   type ShopApplicationService,
   type ShopApplicationOpeningHour,
   type ShopApplicationBody,
 } from "./partner.ts";
 import { createPartnerUser, createUser, type SignupBody } from "./signup.ts";
+import { PARTNER_PENDING_MESSAGE } from "./identity.ts";
 
 const port = Number(process.env.PORT ?? 3000);
 const maxBodyBytes = 1024 * 1024;
@@ -63,7 +71,7 @@ function send(
     "content-type": "application/json",
     "access-control-allow-origin": "*",
     "access-control-allow-headers": "content-type, authorization, x-razorpay-signature",
-    "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
+    "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
     ...extraHeaders,
   });
   res.end(JSON.stringify(body));
@@ -110,6 +118,7 @@ function isShopApplicationBody(value: unknown): value is ShopApplicationBody {
     typeof value.termsVersion !== "string" ||
     !value.termsVersion.trim() ||
     !hasOnlyStringFields(value, [
+    "submissionKey",
     "name",
     "description",
     "phone",
@@ -121,7 +130,6 @@ function isShopApplicationBody(value: unknown): value is ShopApplicationBody {
     "category",
     "priceFrom",
     "bookingCapacity",
-    "photoUrl",
     "latitude",
     "longitude",
     "termsVersion",
@@ -134,6 +142,15 @@ function isShopApplicationBody(value: unknown): value is ShopApplicationBody {
     value.services.every(isShopApplicationService) &&
     Array.isArray(value.openingHours) &&
     value.openingHours.every(isShopApplicationOpeningHour);
+}
+
+function isGoogleShopApplicationRequest(
+  value: unknown,
+): value is { accessToken: string; application: ShopApplicationBody } {
+  return isRecord(value) &&
+    typeof value.accessToken === "string" &&
+    value.accessToken.length > 0 &&
+    isShopApplicationBody(value.application);
 }
 
 function isShopApplicationService(value: unknown): value is ShopApplicationService {
@@ -195,7 +212,8 @@ async function handleSignup(req: IncomingMessage, res: ServerResponse): Promise<
   try {
     const result = await createUser(body);
     if (result.problem || !result.accountId) {
-      send(res, 400, { error: result.problem ?? "Could not create the customer account." });
+      const message = result.problem ?? "Could not create the customer account.";
+      send(res, message.includes("already") || message.includes("associated") ? 409 : 400, { error: message });
       return;
     }
     send(res, 201, {
@@ -253,7 +271,7 @@ async function handleGoogleRegister(req: IncomingMessage, res: ServerResponse): 
     res,
     (value): value is {
       accessToken: string;
-      role: "customer" | "partner";
+      role: "customer";
       firstName: string;
       secondName?: string;
       lastName: string;
@@ -262,7 +280,7 @@ async function handleGoogleRegister(req: IncomingMessage, res: ServerResponse): 
       isRecord(value) &&
       typeof value.accessToken === "string" &&
       value.accessToken.length > 0 &&
-      (value.role === "customer" || value.role === "partner") &&
+      value.role === "customer" &&
       typeof value.firstName === "string" &&
       (value.secondName === undefined || typeof value.secondName === "string") &&
       typeof value.lastName === "string" &&
@@ -272,11 +290,28 @@ async function handleGoogleRegister(req: IncomingMessage, res: ServerResponse): 
     return;
   }
   try {
-    const result = await registerGoogleProfile(body.accessToken, body.role, body);
+    const result = await registerGoogleProfile(body.accessToken, body);
     send(res, 201, result);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not save your GroomX profile.";
     const status = message.includes("already") ? 409 : 400;
+    send(res, status, { error: message });
+  }
+}
+
+async function handleGooglePartnerShopSubmission(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  const body = await readBody(req, res, isGoogleShopApplicationRequest);
+  if (!body) return;
+
+  try {
+    const result = await submitGooglePartnerShop(body.accessToken, body.application);
+    send(res, 201, result);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not submit the Partner shop application.";
+    const status = message.includes("already") || message.includes("linked") ? 409 : 400;
     send(res, status, { error: message });
   }
 }
@@ -290,7 +325,8 @@ async function handlePartnerSignup(req: IncomingMessage, res: ServerResponse): P
   try {
     const result = await createPartnerUser(body);
     if (result.problem || !result.accountId) {
-      send(res, 400, { error: result.problem ?? "Could not create the partner account." });
+      const message = result.problem ?? "Could not create the partner account.";
+      send(res, message.includes("already") || message.includes("associated") ? 409 : 400, { error: message });
       return;
     }
 
@@ -317,7 +353,10 @@ async function handlePartnerLogin(req: IncomingMessage, res: ServerResponse): Pr
   try {
     const result = await findPartner(body);
     if ("error" in result) {
-      send(res, 400, { error: result.error });
+      send(res, result.error === PARTNER_PENDING_MESSAGE ? 403 : 400, {
+        error: result.error,
+        ...(result.error === PARTNER_PENDING_MESSAGE ? { code: "PARTNER_PENDING" } : {}),
+      });
       return;
     }
     send(res, 200, result);
@@ -346,7 +385,11 @@ async function handleAdminLogin(req: IncomingMessage, res: ServerResponse): Prom
   }
 }
 
-function partnerSession(req: IncomingMessage, res: ServerResponse) {
+async function partnerSession(
+  req: IncomingMessage,
+  res: ServerResponse,
+  allowUnverifiedOnboarding = false,
+) {
   const authorization = req.headers.authorization ?? "";
   const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
   const session = token ? readSessionToken(token) : null;
@@ -354,7 +397,22 @@ function partnerSession(req: IncomingMessage, res: ServerResponse) {
     send(res, 401, { error: "Log in with a partner account to continue." });
     return null;
   }
-  return session;
+
+  let isVerified: boolean;
+  try {
+    const account = await getPartnerAccountProfile(session.userId);
+    isVerified = account.isVerified;
+    if (!account.isVerified && !allowUnverifiedOnboarding) {
+      send(res, 403, { error: PARTNER_PENDING_MESSAGE, code: "PARTNER_PENDING" });
+      return null;
+    }
+  } catch (error) {
+    console.error("Partner session could not be verified:", error);
+    send(res, 503, { error: "Could not verify your Partner account. Please try again." });
+    return null;
+  }
+
+  return { ...session, isVerified };
 }
 
 function adminSession(req: IncomingMessage, res: ServerResponse) {
@@ -451,7 +509,7 @@ async function handleCustomerBookings(req: IncomingMessage, res: ServerResponse)
 }
 
 async function handlePartnerAnalytics(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-  const session = partnerSession(req, res);
+  const session = await partnerSession(req, res);
   if (!session) return;
   if (req.method !== "GET") {
     send(res, 405, { error: "Use GET to view business analytics." }, { allow: "GET, OPTIONS" });
@@ -481,7 +539,7 @@ async function handlePartnerAnalytics(req: IncomingMessage, res: ServerResponse,
 }
 
 async function handlePartnerVisitHistory(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-  const session = partnerSession(req, res);
+  const session = await partnerSession(req, res);
   if (!session) return;
   if (req.method !== "GET") {
     send(res, 405, { error: "Use GET to view appointment history." }, { allow: "GET, OPTIONS" });
@@ -514,7 +572,7 @@ async function handlePartnerBookings(
   url: URL,
   bookingId?: string,
 ): Promise<void> {
-  const session = partnerSession(req, res);
+  const session = await partnerSession(req, res);
   if (!session) {
     return;
   }
@@ -587,13 +645,118 @@ async function handleRazorpayWebhook(req: IncomingMessage, res: ServerResponse):
   }
 }
 
-async function handlePartnerShops(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const session = partnerSession(req, res);
-  if (!session) {
+async function handlePartnerAccount(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const session = await partnerSession(req, res, true);
+  if (!session) return;
+  if (req.method !== "GET") {
+    send(res, 405, { error: "Use GET to load partner account details." }, { allow: "GET, OPTIONS" });
     return;
   }
+  try {
+    const account = await getPartnerAccountProfile(session.userId);
+    send(res, 200, { account });
+  } catch (error) {
+    console.error("Partner account could not be loaded:", error);
+    send(res, 500, { error: "Could not load your partner account details." });
+  }
+}
 
+async function handlePartnerShopPhotos(
+  req: IncomingMessage,
+  res: ServerResponse,
+  shopId: string,
+): Promise<void> {
+  const session = await partnerSession(req, res, true);
+  if (!session) return;
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use PATCH to save shop photo references." }, { allow: "PATCH, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, (value): value is { paths: string[] } =>
+    isRecord(value) &&
+    Array.isArray(value.paths) &&
+    value.paths.length <= 4 &&
+    value.paths.every((path) => typeof path === "string"),
+  );
+  if (!body) return;
+  try {
+    const result = await savePartnerShopPhotos(
+      session.userId,
+      shopId,
+      body.paths,
+      !session.isVerified,
+    );
+    if ("error" in result) {
+      send(res, 400, result);
+      return;
+    }
+    send(res, 200, result);
+  } catch (error) {
+    console.error("Shop photo references could not be saved:", error);
+    send(res, 500, { error: "Could not save your shop photos." });
+  }
+}
+
+async function handleDeletePartnerShop(req: IncomingMessage, res: ServerResponse, shopId: string): Promise<void> {
+  const session = await partnerSession(req, res, true);
+  if (!session) return;
+  if (req.method !== "DELETE") {
+    send(res, 405, { error: "Use DELETE to remove an incomplete shop application." }, { allow: "DELETE, OPTIONS" });
+    return;
+  }
+  try {
+    const result = await deleteIncompletePartnerShop(session.userId, shopId);
+    if ("error" in result) {
+      send(res, 409, result);
+      return;
+    }
+    send(res, 200, { ok: true });
+  } catch (error) {
+    console.error("Incomplete shop application could not be removed:", error);
+    send(res, 500, { error: "Could not clean up the incomplete shop application." });
+  }
+}
+
+async function handleRemovePartnerShopPhotos(
+  req: IncomingMessage,
+  res: ServerResponse,
+  shopId: string,
+): Promise<void> {
+  const session = await partnerSession(req, res, true);
+  if (!session) return;
+  if (req.method !== "DELETE") {
+    send(res, 405, { error: "Use DELETE to remove unattached shop photos." }, { allow: "DELETE, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, (value): value is { paths: string[] } =>
+    isRecord(value) &&
+    Array.isArray(value.paths) &&
+    value.paths.length <= 4 &&
+    value.paths.every((path) => typeof path === "string"),
+  );
+  if (!body) return;
+  try {
+    const result = await removeUnattachedPartnerShopPhotos(
+      session.userId,
+      shopId,
+      body.paths,
+      !session.isVerified,
+    );
+    if ("error" in result) {
+      send(res, 409, result);
+      return;
+    }
+    send(res, 200, result);
+  } catch (error) {
+    console.error("Unattached shop photos could not be removed:", error);
+    send(res, 500, { error: "Could not clean up unattached shop photos." });
+  }
+}
+
+async function handlePartnerShops(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method === "GET") {
+    const session = await partnerSession(req, res, true);
+    if (!session) return;
     try {
       send(res, 200, { shops: await listOwnerShops(session.userId) });
     } catch (error) {
@@ -608,12 +771,19 @@ async function handlePartnerShops(req: IncomingMessage, res: ServerResponse): Pr
     return;
   }
 
+  const session = await partnerSession(req, res, true);
+  if (!session) return;
+
   const body = await readBody(req, res, isShopApplicationBody);
   if (!body) {
     return;
   }
 
   try {
+    if (!session.isVerified && (await listOwnerShops(session.userId)).length > 0) {
+      send(res, 403, { error: PARTNER_PENDING_MESSAGE, code: "PARTNER_PENDING" });
+      return;
+    }
     const result = await createShopApplication(session.userId, body);
     if ("error" in result) {
       send(res, 400, result);
@@ -659,6 +829,49 @@ async function handleAdminShops(req: IncomingMessage, res: ServerResponse, shopI
   send(res, 405, { error: "Use GET to list applications or POST to approve one." }, {
     allow: "GET, POST, OPTIONS",
   });
+}
+
+async function handleAdminPartnerApplications(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  if (!adminSession(req, res)) return;
+  if (req.method !== "GET") {
+    send(res, 405, { error: "Use GET to list pending Partner applications." }, {
+      allow: "GET, OPTIONS",
+    });
+    return;
+  }
+  try {
+    send(res, 200, { partners: await listPendingPartnerApplications() });
+  } catch (error) {
+    console.error("Pending Partner applications could not be loaded:", error);
+    send(res, 500, { error: "Could not load pending Partner applications." });
+  }
+}
+
+async function handleAdminPartnerApproval(
+  req: IncomingMessage,
+  res: ServerResponse,
+  partnerId: string,
+): Promise<void> {
+  if (!adminSession(req, res)) return;
+  if (req.method !== "POST") {
+    send(res, 405, { error: "Use POST to approve a Partner account." }, { allow: "POST, OPTIONS" });
+    return;
+  }
+
+  try {
+    const approved = await approvePartnerAccount(partnerId);
+    if (!approved) {
+      send(res, 409, { error: "This Partner account is already approved or no longer exists." });
+      return;
+    }
+    send(res, 200, { ok: true });
+  } catch (error) {
+    console.error("Partner account approval failed:", error);
+    send(res, 500, { error: "Could not approve this Partner account." });
+  }
 }
 
 async function handleAdminDashboard(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -761,6 +974,34 @@ const server = createServer((req, res) => {
     void handlePartnerAnalytics(req, res, url);
     return;
   }
+  if (path === "/partner/account") {
+    void handlePartnerAccount(req, res);
+    return;
+  }
+  if (path === "/partner/google/shops") {
+    if (req.method !== "POST") {
+      send(res, 405, { error: "Use POST to submit a Google Partner shop application." }, {
+        allow: "POST, OPTIONS",
+      });
+      return;
+    }
+    void handleGooglePartnerShopSubmission(req, res);
+    return;
+  }
+  const partnerShopPhotoMatch = path.match(/^\/partner\/shops\/([0-9a-f-]+)\/photos$/i);
+  if (partnerShopPhotoMatch) {
+    if (req.method === "DELETE") {
+      void handleRemovePartnerShopPhotos(req, res, partnerShopPhotoMatch[1]);
+    } else {
+      void handlePartnerShopPhotos(req, res, partnerShopPhotoMatch[1]);
+    }
+    return;
+  }
+  const partnerShopDeleteMatch = path.match(/^\/partner\/shops\/([0-9a-f-]+)$/i);
+  if (partnerShopDeleteMatch && req.method === "DELETE") {
+    void handleDeletePartnerShop(req, res, partnerShopDeleteMatch[1]);
+    return;
+  }
   const partnerBookingMatch = path.match(/^\/partner\/bookings\/([0-9a-f-]+)$/i);
   if (partnerBookingMatch) {
     void handlePartnerBookings(req, res, url, partnerBookingMatch[1]);
@@ -806,6 +1047,15 @@ const server = createServer((req, res) => {
   }
   if (path === "/admin/shops") {
     void handleAdminShops(req, res);
+    return;
+  }
+  if (path === "/admin/partner-applications") {
+    void handleAdminPartnerApplications(req, res);
+    return;
+  }
+  const adminPartnerApprovalMatch = path.match(/^\/admin\/partners\/([0-9a-f-]+)\/approve$/i);
+  if (adminPartnerApprovalMatch) {
+    void handleAdminPartnerApproval(req, res, adminPartnerApprovalMatch[1]);
     return;
   }
   const adminApprovalMatch = path.match(/^\/admin\/shops\/([0-9a-f-]+)\/approve$/i);

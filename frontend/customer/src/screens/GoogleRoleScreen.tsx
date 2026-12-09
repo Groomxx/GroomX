@@ -51,7 +51,7 @@ export function GoogleRoleScreen({
         <View style={styles.copy}>
           <Text style={[styles.optionTitle, { color: colors.text }]}>Salon Partner</Text>
           <Text style={[styles.optionSubtitle, { color: colors.muted }]}>
-            Register your account, then submit your shop for review.
+            Complete your shop application and submit it for review.
           </Text>
         </View>
         <MaterialCommunityIcons name="chevron-right" size={24} color={colors.muted} />

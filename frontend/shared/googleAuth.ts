@@ -13,6 +13,8 @@ export type GoogleProfile = {
 export type GoogleResolution =
   | { status: "customer"; customer: { name: string; email: string; phone: string }; token: string }
   | { status: "partner"; partner: { name: string; email: string; phone: string }; token: string }
+  | { status: "partner_pending"; partner: { name: string; email: string; phone: string }; token: string }
+  | { status: "partner_onboarding"; partner: { name: string; email: string; phone: string }; token: string }
   | {
       status: "onboarding_required";
       profile: GoogleProfile;
@@ -109,12 +111,9 @@ export async function persistGoogleOnboardingRole(
 }
 
 export async function registerGoogleProfile(
-  role: "customer" | "partner",
+  role: "customer",
   profile: GoogleRegistrationInput,
-): Promise<
-  | { role: "customer"; customer: { name: string; email: string; phone: string }; token: string }
-  | { role: "partner"; partner: { name: string; email: string; phone: string }; token: string }
-> {
+): Promise<{ role: "customer"; customer: { name: string; email: string; phone: string }; token: string }> {
   return postGoogleAuth("/auth/google/register", {
     accessToken: await getCurrentGoogleAccessToken(),
     role,

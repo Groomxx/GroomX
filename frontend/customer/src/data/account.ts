@@ -73,12 +73,14 @@ export async function loginAccount(input: {
     }
     if (payload.customer.email) {
       const supabase = getSupabaseClient();
-      if (supabase) {
-        await supabase.auth.signInWithPassword({
-          email: payload.customer.email,
-          password: input.password,
-        });
+      if (!supabase) {
+        return { error: "Supabase Auth is not configured in this app build." };
       }
+      const { error } = await supabase.auth.signInWithPassword({
+        email: payload.customer.email,
+        password: input.password,
+      });
+      if (error) return { error: "Could not establish a secure sign-in session. Please try again." };
     }
     return { customer: payload.customer, token: payload.token };
   } catch {
@@ -102,12 +104,14 @@ export async function saveSignup(input: SignupInput): Promise<CustomerSession | 
       return { error: payload.error ?? "Could not save the account." };
     }
     const supabase = getSupabaseClient();
-    if (supabase) {
-      await supabase.auth.signInWithPassword({
-        email: payload.customer.email,
-        password: input.password,
-      });
+    if (!supabase) {
+      return { error: "Supabase Auth is not configured in this app build." };
     }
+    const { error } = await supabase.auth.signInWithPassword({
+      email: payload.customer.email,
+      password: input.password,
+    });
+    if (error) return { error: "Your account was created, but secure sign-in could not be established. Please log in." };
     return { customer: payload.customer, token: payload.token };
   } catch {
     return { error: "The server is not running. In the backend folder, run npm start and leave it open." };

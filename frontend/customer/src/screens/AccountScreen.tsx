@@ -143,7 +143,6 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
       value: accountProfile ? formatAccountDate(accountProfile.createdAt) : unavailable,
       icon: "calendar-month-outline" as const,
     },
-    { label: "Account ID", value: accountProfile?.id || unavailable, icon: "card-account-details-outline" as const },
   ];
 
   return (
@@ -313,13 +312,7 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
                 <View key={item.label} style={styles.detailCard}>
                   <MaterialCommunityIcons name={item.icon} size={18} color={colors.accent} />
                   <Text style={styles.detailLabel}>{item.label}</Text>
-                  <Text
-                    selectable={item.label === "Account ID"}
-                    numberOfLines={item.label === "Account ID" ? 2 : undefined}
-                    style={[styles.detailValue, item.label === "Account ID" && styles.accountId]}
-                  >
-                    {item.value}
-                  </Text>
+                  <Text style={styles.detailValue}>{item.value}</Text>
                 </View>
               ))}
             </View>
@@ -490,9 +483,6 @@ function createAccountStyles(colors: AppColors) {
       color: colors.text,
       fontSize: 13,
       fontWeight: "600",
-    },
-    accountId: {
-      fontSize: 10,
     },
     bookingCount: {
       backgroundColor: colors.surface,

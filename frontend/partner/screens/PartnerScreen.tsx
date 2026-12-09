@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +11,9 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import type { ImagePickerAsset } from "expo-image-picker";
 import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
+import { getSupabaseClient } from "../../shared/supabase";
 import { ShopApplicationForm } from "../components/ShopApplicationForm";
 import { PartnerAnalyticsPanel } from "../components/PartnerAnalytics";
 import { PARTNER_TERMS_VERSION } from "../lib/partner-terms";
@@ -18,16 +21,22 @@ import { dummyReviewsForShop } from "../lib/dummy-reviews";
 import { useTheme, type AppColors } from "../../customer/src/ui/theme";
 import {
   beginGoogleSignIn,
-  registerGoogleProfile,
   type GoogleProfile,
 } from "../../shared/googleAuth";
 import {
   getMyShops,
+  getPartnerAccount,
   getPartnerBookings,
   getPartnerVisitHistory,
   markPartnerBookingPaid,
   signUpPartner,
+  deleteIncompletePartnerShop,
   submitShopApplication,
+  submitGoogleShopApplication,
+  updatePartnerShopPhotos,
+  uploadPartnerShopPhotos,
+  PARTNER_PENDING_ERROR,
+  type PartnerAccountProfile,
   updatePartnerBooking,
   type PartnerBooking,
   type PartnerVisitHistory,
@@ -35,8 +44,10 @@ import {
   type PartnerShop,
   type ShopApplicationInput,
 } from "../lib/partner-api";
+import { normalizeIndianPhone } from "../../shared/identity";
+import { pickShopPhotoAssets } from "../lib/shop-photos";
 
-type ScreenMode = "login" | "signup" | "application" | "dashboard" | "shops" | "shop_management" | "bookings" | "history" | "analytics";
+type ScreenMode = "login" | "signup" | "application" | "pending" | "dashboard" | "shops" | "shop_management" | "bookings" | "history" | "analytics";
 
 const sessionKey = "groomx-partner-session";
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -54,7 +65,6 @@ function createEmptyShop(): ShopApplicationInput {
     category: "haircut",
     priceFrom: "",
     bookingCapacity: "1",
-    photoUrl: "",
     latitude: "",
     longitude: "",
     services: [{ name: "", minutes: "", price: "", audiences: ["men", "women", "children"] }],
@@ -67,30 +77,71 @@ function createEmptyShop(): ShopApplicationInput {
   };
 }
 
+function createShopSubmissionKey(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function shopSubmissionStorageKey(partnerId: string): string {
+  return `groomx-partner-shop-submission-${partnerId}`;
+}
+
+async function loadShopSubmissionKey(partnerId: string): Promise<string> {
+  const storageKey = shopSubmissionStorageKey(partnerId);
+  const savedKey = await getSession(storageKey);
+  if (savedKey) return savedKey;
+  const key = createShopSubmissionKey();
+  await setSession(storageKey, key);
+  return key;
+}
+
+function formatMemberSince(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Unavailable";
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}
+
+async function verifyPartnerSupabaseSession(account: PartnerAccountProfile): Promise<void> {
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error("Supabase Auth is not configured in this app build.");
+  }
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data.session || data.session.user.id !== account.supabaseAuthUserId) {
+    throw new Error("Your secure Partner session is unavailable. Please log in again.");
+  }
+}
+
 export default function PartnerHomeScreen({
   onBack,
   onLogout,
   onRequestLogin,
   googleRegistration,
-  onGoogleRegistered,
+  onRegistrationSubmitted,
   initialPartnerName,
+  initialPartnerToken = "",
   initialMode = "login",
 }: {
   onBack: () => void;
   onLogout?: () => void;
   onRequestLogin: () => void;
   googleRegistration?: GoogleProfile;
-  onGoogleRegistered?: () => void;
+  onRegistrationSubmitted?: () => void | Promise<void>;
   initialPartnerName?: string;
-  initialMode?: "login" | "signup";
+  initialPartnerToken?: string;
+  initialMode?: "login" | "signup" | "application" | "pending";
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createPartnerStyles(colors), [colors]);
   const googleNameParts = (googleRegistration?.name ?? "").trim().split(/\s+/);
   const [mode, setMode] = useState<ScreenMode>(initialMode);
   const [restoring, setRestoring] = useState(initialMode === "login");
-  const [token, setToken] = useState("");
+  const [token, setToken] = useState(initialPartnerToken);
   const [shops, setShops] = useState<PartnerShop[]>([]);
+  const [partnerAccount, setPartnerAccount] = useState<PartnerAccountProfile | null>(null);
   const [bookings, setBookings] = useState<PartnerBooking[]>([]);
   const [bookingShopId, setBookingShopId] = useState("");
   const [updatingBookingId, setUpdatingBookingId] = useState("");
@@ -104,6 +155,8 @@ export default function PartnerHomeScreen({
   const [email, setEmail] = useState(googleRegistration?.email ?? "");
   const [password, setPassword] = useState("");
   const [shop, setShop] = useState<ShopApplicationInput>(createEmptyShop);
+  const [shopSubmissionKey, setShopSubmissionKey] = useState("");
+  const [shopPhotos, setShopPhotos] = useState<ImagePickerAsset[]>([]);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [history, setHistory] = useState<PartnerVisitHistory | null>(null);
   const [historyShopId, setHistoryShopId] = useState("");
@@ -116,13 +169,25 @@ export default function PartnerHomeScreen({
   const [selectedShopId, setSelectedShopId] = useState("");
 
   async function loadShops(accessToken: string) {
-    const result = await getMyShops(accessToken);
-    setShops(result.shops);
-    setMode(result.shops.length > 0 ? "dashboard" : "application");
+    const [shopResult, accountResult] = await Promise.all([
+      getMyShops(accessToken),
+      getPartnerAccount(accessToken),
+    ]);
+    await verifyPartnerSupabaseSession(accountResult.account);
+    setShopSubmissionKey(await loadShopSubmissionKey(accountResult.account.id));
+    setShops(shopResult.shops);
+    setPartnerAccount(accountResult.account);
+    setPartnerName([accountResult.account.firstName, accountResult.account.secondName, accountResult.account.lastName]
+      .filter(Boolean).join(" "));
+    setPhone(accountResult.account.phone);
+    setShop((current) => ({ ...current, phone: current.phone || accountResult.account.phone }));
+    setMode(accountResult.account.isVerified
+      ? shopResult.shops.length > 0 ? "dashboard" : "application"
+      : shopResult.shops.length > 0 ? "pending" : "application");
   }
 
   useEffect(() => {
-    if (googleRegistration || initialMode === "signup") {
+    if (googleRegistration || initialMode === "signup" || initialMode === "pending") {
       return;
     }
     let active = true;
@@ -132,15 +197,32 @@ export default function PartnerHomeScreen({
           return;
         }
         try {
-          const result = await getMyShops(savedToken);
+          const [shopResult, accountResult] = await Promise.all([
+            getMyShops(savedToken),
+            getPartnerAccount(savedToken),
+          ]);
+          await verifyPartnerSupabaseSession(accountResult.account);
+          const submissionKey = await loadShopSubmissionKey(accountResult.account.id);
           if (active) {
+            setShopSubmissionKey(submissionKey);
             setToken(savedToken);
-            setShops(result.shops);
-            setMode(result.shops.length > 0 ? "dashboard" : "application");
+            setShops(shopResult.shops);
+            setPartnerAccount(accountResult.account);
+            setPartnerName([accountResult.account.firstName, accountResult.account.secondName, accountResult.account.lastName]
+              .filter(Boolean).join(" "));
+            setPhone(accountResult.account.phone);
+            setShop((current) => ({ ...current, phone: current.phone || accountResult.account.phone }));
+            setMode(accountResult.account.isVerified
+              ? shopResult.shops.length > 0 ? "dashboard" : "application"
+              : shopResult.shops.length > 0 ? "pending" : "application");
           }
         } catch (reason) {
           if (active) {
-            setError(reason instanceof Error ? reason.message : "Could not load your shop applications.");
+            const message = reason instanceof Error ? reason.message : "Could not load your shop applications.";
+            setError(message);
+            if (message.includes("secure Partner session")) {
+              await deleteSession(sessionKey);
+            }
           }
         }
       })
@@ -198,32 +280,86 @@ export default function PartnerHomeScreen({
     try {
       await loadShops(accessToken);
     } catch (reason) {
-      setMode("application");
-      setError(reason instanceof Error ? reason.message : "Could not load your shop applications.");
+      const message = reason instanceof Error ? reason.message : "Could not load your shop applications.";
+      setError(message);
+      if (message.includes("secure Partner session")) {
+        await deleteSession(sessionKey);
+        setToken("");
+        setMode("login");
+      } else {
+        setMode("application");
+      }
     }
+  }
+
+  async function retryLoadPartnerAccount() {
+    setError("");
+    setLoading(true);
+    try {
+      await loadShops(token);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not load your Partner account.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function refreshPendingAccount() {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      await loadShops(token);
+      setNotice("Partner approval status refreshed.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not refresh Partner approval.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function getShopSubmissionKey(account: PartnerAccountProfile): Promise<string> {
+    const storageKey = shopSubmissionStorageKey(account.id);
+    if (shopSubmissionKey) {
+      await setSession(storageKey, shopSubmissionKey);
+      return shopSubmissionKey;
+    }
+    const key = await loadShopSubmissionKey(account.id);
+    setShopSubmissionKey(key);
+    return key;
+  }
+
+  function startNewShopApplication() {
+    const nextSubmissionKey = createShopSubmissionKey();
+    setShopSubmissionKey(nextSubmissionKey);
+    if (partnerAccount) {
+      void setSession(shopSubmissionStorageKey(partnerAccount.id), nextSubmissionKey);
+    }
+    setError("");
+    setNotice("");
+    setShop({ ...createEmptyShop(), phone: partnerAccount?.phone ?? phone });
+    setShopPhotos([]);
+    setTermsAccepted(false);
+    setMode("application");
   }
 
   async function submitAccount() {
     setError("");
     setNotice("");
+    const normalizedPhone = normalizeIndianPhone(phone);
+    if (firstName.trim().length < 2 || lastName.trim().length < 2) {
+      setError("Enter your first and last name.");
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
+      setError("Enter a valid 10-digit Indian mobile number.");
+      return;
+    }
     setLoading(true);
     try {
-      if (googleRegistration) {
-        const result = await registerGoogleProfile(
-          "partner",
-          { firstName, lastName, phone },
-        );
-        if (result.role !== "partner") {
-          throw new Error("The selected GroomX role could not be created.");
-        }
-        setPartnerName(result.partner.name);
-        await saveToken(result.token);
-        onGoogleRegistered?.();
-      } else {
-        const result = await signUpPartner({ firstName, lastName, phone, email, password });
-        setPartnerName(result.partner.name);
-        await saveToken(result.token);
-      }
+      const result = await signUpPartner({ firstName, lastName, phone: normalizedPhone, email, password });
+      setPartnerName(result.partner.name);
+      await saveToken(result.token);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not sign in.");
     } finally {
@@ -250,6 +386,10 @@ export default function PartnerHomeScreen({
   async function submitApplication() {
     setError("");
     setNotice("");
+    if (!googleRegistration && (!token || !partnerAccount)) {
+      setError("Could not load your Partner account. Retry loading your account before submitting.");
+      return;
+    }
     if (!termsAccepted) {
       setError("Read and accept the Salon Partner Terms & Conditions before submitting.");
       return;
@@ -260,15 +400,138 @@ export default function PartnerHomeScreen({
     }
     setLoading(true);
     try {
+      if (googleRegistration) {
+        const supabase = getSupabaseClient();
+        if (!supabase) {
+          throw new Error("Supabase Auth is not configured in this app build.");
+        }
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        const authSession = sessionData.session;
+        if (sessionError || !authSession || authSession.user.email?.toLowerCase() !== googleRegistration.email.toLowerCase()) {
+          throw new Error("Your Google session is unavailable. Sign in again to submit this application.");
+        }
+
+        const submissionOwnerKey = `auth-${authSession.user.id}`;
+        const submissionKey = await loadShopSubmissionKey(submissionOwnerKey);
+        const result = await submitGoogleShopApplication(authSession.access_token, {
+          ...shop,
+          submissionKey,
+          termsAccepted: true,
+          termsVersion: PARTNER_TERMS_VERSION,
+        });
+        const { account } = await getPartnerAccount(result.token);
+        await verifyPartnerSupabaseSession(account);
+
+        let photoUrls = result.shop.photoUrls;
+        let photoPaths = result.shop.photoPaths;
+        const photosToUpload = shopPhotos.slice(photoPaths.length);
+        if (photosToUpload.length > 0) {
+          try {
+            const uploaded = await uploadPartnerShopPhotos(
+              result.token,
+              account,
+              result.shop.id,
+              photosToUpload,
+              photoPaths,
+              (uploaded, total) => setNotice(`Uploading shop photo ${uploaded} of ${total}...`),
+            );
+            photoUrls = uploaded.photoUrls;
+            photoPaths = uploaded.photoPaths;
+          } catch (reason) {
+            try {
+              await deleteIncompletePartnerShop(result.token, result.shop.id);
+            } catch (cleanupReason) {
+              throw new Error(
+                `${reason instanceof Error ? reason.message : "Shop photo upload failed."} ` +
+                `The incomplete shop could not be cleaned up: ${cleanupReason instanceof Error ? cleanupReason.message : "Contact support."}`,
+              );
+            }
+            throw reason;
+          }
+        }
+
+        const completedShop = {
+          ...result.shop,
+          photoUrl: photoUrls[0] ?? result.shop.photoUrl,
+          photoUrls,
+          photoPaths,
+        };
+        await setSession(sessionKey, result.token);
+        await deleteSession(shopSubmissionStorageKey(submissionOwnerKey));
+        setToken(result.token);
+        setPartnerAccount(account);
+        setPartnerName([account.firstName, account.secondName, account.lastName].filter(Boolean).join(" "));
+        setPhone(account.phone);
+        setShops((current) => [completedShop, ...current.filter((item) => item.id !== completedShop.id)]);
+        setShopSubmissionKey("");
+        setShopPhotos([]);
+        setMode(account.isVerified ? "dashboard" : "pending");
+        setNotice(account.isVerified
+          ? "Shop application submitted. It will appear to customers after shop approval."
+          : "Your shop application was submitted successfully and is awaiting review.");
+        if (!account.isVerified) {
+          await onRegistrationSubmitted?.();
+        }
+        return;
+      }
+
+      if (!partnerAccount || !token) {
+        throw new Error("Could not load your Partner account. Retry loading your account before submitting.");
+      }
+      const submissionKey = await getShopSubmissionKey(partnerAccount);
       const result = await submitShopApplication(token, {
         ...shop,
-        phone,
+        phone: partnerAccount.phone,
+        submissionKey,
         termsAccepted: true,
         termsVersion: PARTNER_TERMS_VERSION,
       });
-      setShops((current) => [result.shop, ...current]);
+      let photoUrls: string[] = [];
+      let photoPaths: string[] = [];
+      if (shopPhotos.length > 0) {
+        try {
+          const uploaded = await uploadPartnerShopPhotos(
+            token,
+            partnerAccount,
+            result.shop.id,
+            shopPhotos,
+            [],
+            (uploaded, total) => setNotice(`Uploading shop photo ${uploaded} of ${total}...`),
+          );
+          photoUrls = uploaded.photoUrls;
+          photoPaths = uploaded.photoPaths;
+        } catch (reason) {
+          try {
+            await deleteIncompletePartnerShop(token, result.shop.id);
+          } catch (cleanupReason) {
+            throw new Error(
+              `${reason instanceof Error ? reason.message : "Shop photo upload failed."} ` +
+              `The incomplete shop could not be cleaned up: ${cleanupReason instanceof Error ? cleanupReason.message : "Contact support."}`,
+            );
+          }
+          throw reason;
+        }
+      }
+      if (!partnerAccount.isVerified) {
+        await deleteSession(sessionKey);
+        await deleteSession(shopSubmissionStorageKey(partnerAccount.id));
+        setShopSubmissionKey("");
+        await getSupabaseClient()?.auth.signOut();
+        setToken("");
+        await onRegistrationSubmitted?.();
+        return;
+      }
+      await deleteSession(shopSubmissionStorageKey(partnerAccount.id));
+      setShopSubmissionKey("");
+      setShops((current) => [{
+        ...result.shop,
+        photoUrl: photoUrls[0] ?? result.shop.photoUrl,
+        photoUrls,
+        photoPaths,
+      }, ...current]);
       setMode("dashboard");
       setShop(createEmptyShop());
+      setShopPhotos([]);
       setTermsAccepted(false);
       setNotice("Application sent. Your shop will appear to customers after verification.");
     } catch (reason) {
@@ -428,6 +691,71 @@ export default function PartnerHomeScreen({
     onLogout?.();
   }
 
+  async function addShopPhotos(target: PartnerShop) {
+    setError("");
+    setNotice("");
+    if (!partnerAccount) {
+      setError("Could not load your Partner account. Please log in again.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const selected = await pickShopPhotoAssets(target.photoPaths.length);
+      if (selected.length === 0) return;
+      const saved = await uploadPartnerShopPhotos(
+        token,
+        partnerAccount,
+        target.id,
+        selected,
+        target.photoPaths,
+        (uploaded, total) => setNotice(`Uploading shop photo ${uploaded} of ${total}...`),
+      );
+      setShops((current) => current.map((item) =>
+        item.id === target.id
+          ? {
+              ...item,
+              photoPaths: saved.photoPaths,
+              photoUrls: saved.photoUrls,
+              photoUrl: saved.photoUrls[0] ?? null,
+            }
+          : item,
+      ));
+      setNotice("Shop photos updated.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not upload shop photos.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function removeShopPhoto(target: PartnerShop, path: string) {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const saved = await updatePartnerShopPhotos(
+        token,
+        target.id,
+        target.photoPaths.filter((photoPath) => photoPath !== path),
+      );
+      setShops((current) => current.map((item) =>
+        item.id === target.id
+          ? {
+              ...item,
+              photoPaths: saved.photoPaths,
+              photoUrls: saved.photoUrls,
+              photoUrl: saved.photoUrls[0] ?? null,
+            }
+          : item,
+      ));
+      setNotice("Shop photo removed.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not remove this shop photo.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const inputStyle = [styles.input];
   const dashboardActions = [
     {
@@ -446,11 +774,7 @@ export default function PartnerHomeScreen({
       title: "Add a shop",
       description: "Create another shop application",
       icon: "plus-circle-outline" as const,
-      onPress: () => {
-        setShop({ ...createEmptyShop(), phone });
-        setTermsAccepted(false);
-        setMode("application");
-      },
+      onPress: startNewShopApplication,
     },
     {
       title: "Manage shops",
@@ -475,6 +799,8 @@ export default function PartnerHomeScreen({
               ? "Create your partner account"
               : mode === "application"
                 ? "List your shop"
+                : mode === "pending"
+                  ? "Partner account under review"
                 : mode === "dashboard"
                   ? (partnerName ? `Welcome, ${partnerName}` : "Partner Dashboard")
                 : mode === "bookings"
@@ -490,6 +816,8 @@ export default function PartnerHomeScreen({
             ? "Manage your salon and reach customers in your area."
             : mode === "application"
               ? "Shop details are reviewed before they appear in customer search."
+              : mode === "pending"
+                ? "Your application is with the GroomX admin team."
               : mode === "dashboard"
                 ? "Manage your shops, appointments, history, and business performance."
               : mode === "shop_management"
@@ -560,9 +888,31 @@ export default function PartnerHomeScreen({
           </View>
         ) : null}
 
+        {mode === "pending" ? (
+          <View style={styles.form}>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+            {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+            <Text style={styles.pendingMessage}>{PARTNER_PENDING_ERROR}</Text>
+            <ActionButton
+              title={loading ? "Refreshing..." : "Refresh approval status"}
+              disabled={loading || !token}
+              onPress={() => void refreshPendingAccount()}
+            />
+            <ActionButton title="Return to GroomX" onPress={onBack} />
+            <ActionButton title="Sign out" onPress={() => void signOut()} />
+          </View>
+        ) : null}
+
         {mode === "application" ? (
           <View style={styles.flex}>
             {error ? <Text style={styles.error}>{error}</Text> : null}
+            {!partnerAccount && !googleRegistration ? (
+              <ActionButton
+                title={loading ? "Loading account..." : "Retry loading Partner account"}
+                disabled={loading || !token}
+                onPress={() => void retryLoadPartnerAccount()}
+              />
+            ) : null}
             <ShopApplicationForm
               shop={shop}
               loading={loading}
@@ -571,6 +921,8 @@ export default function PartnerHomeScreen({
               termsAccepted={termsAccepted}
               onChange={setShop}
               onTermsAcceptedChange={setTermsAccepted}
+              photos={shopPhotos}
+              onPhotosChange={setShopPhotos}
               onSubmit={() => void submitApplication()}
             />
           </View>
@@ -588,6 +940,25 @@ export default function PartnerHomeScreen({
                 <Text style={styles.dashboardHeroTitle}>Your partner hub</Text>
                 <Text style={styles.dashboardHeroText}>Everything you need to manage your shops, visits, and growth.</Text>
               </View>
+            </View>
+
+            <Text style={styles.dashboardSectionTitle}>Partner Account Details</Text>
+            <View style={styles.accountDetailGrid}>
+              {[
+                { label: "Full Name", value: partnerAccount ? [partnerAccount.firstName, partnerAccount.secondName, partnerAccount.lastName].filter(Boolean).join(" ") : "Loading..." },
+                { label: "First Name", value: partnerAccount?.firstName ?? "Loading..." },
+                { label: "Second Name", value: partnerAccount?.secondName || "Not provided" },
+                { label: "Last Name", value: partnerAccount?.lastName ?? "Loading..." },
+                { label: "Email Address", value: partnerAccount?.email ?? "Loading..." },
+                { label: "Phone Number", value: partnerAccount?.phone ?? "Loading..." },
+                { label: "Account Verification Status", value: partnerAccount ? partnerAccount.isVerified ? "Verified" : "Not verified" : "Loading..." },
+                { label: "Member Since", value: partnerAccount ? formatMemberSince(partnerAccount.createdAt) : "Loading..." },
+              ].map((item) => (
+                <View key={item.label} style={styles.accountDetailCard}>
+                  <Text style={styles.accountDetailLabel}>{item.label}</Text>
+                  <Text style={styles.accountDetailValue}>{item.value}</Text>
+                </View>
+              ))}
             </View>
 
             <Text style={styles.dashboardSectionTitle}>Manage your business</Text>
@@ -662,13 +1033,7 @@ export default function PartnerHomeScreen({
             ))}
             <ActionButton
               title="Add another shop"
-              onPress={() => {
-                setShop(createEmptyShop());
-                setTermsAccepted(false);
-                setError("");
-                setNotice("");
-                setMode("application");
-              }}
+              onPress={startNewShopApplication}
             />
             <ActionButton title="Back to partner dashboard" onPress={() => setMode("dashboard")} />
             <Pressable onPress={() => void signOut()}>
@@ -688,9 +1053,37 @@ export default function PartnerHomeScreen({
             return (
               <ScrollView contentContainerStyle={styles.form}>
                 {error ? <Text style={styles.error}>{error}</Text> : null}
+                {notice ? <Text style={styles.notice}>{notice}</Text> : null}
                 <View style={styles.shopCard}>
                   <Text style={styles.shopName}>{selectedShop.name}</Text>
-                  {selectedShop.photoUrl ? <Text style={styles.shopAddress}>Photo: {selectedShop.photoUrl}</Text> : null}
+                  {selectedShop.photoUrls.length > 0 ? (
+                    <View style={styles.photoGrid}>
+                      {selectedShop.photoUrls.map((photoUrl, index) => {
+                        const photoPath = selectedShop.photoPaths[index];
+                        return (
+                          <View key={`${photoPath ?? photoUrl}-${index}`} style={styles.photoItem}>
+                            <Image source={{ uri: photoUrl }} style={styles.photoImage} />
+                            {photoPath ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                disabled={loading}
+                                onPress={() => void removeShopPhoto(selectedShop, photoPath)}
+                              >
+                                <Text style={styles.removePhotoLink}>Remove photo</Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : selectedShop.photoUrl ? (
+                    <Image source={{ uri: selectedShop.photoUrl }} style={styles.photoImage} />
+                  ) : null}
+                  <ActionButton
+                    title={loading ? "Updating photos..." : `Add photos (${selectedShop.photoPaths.length}/4)`}
+                    disabled={loading || selectedShop.photoPaths.length >= 4}
+                    onPress={() => void addShopPhotos(selectedShop)}
+                  />
                   <Text style={styles.shopAddress}>{selectedShop.description}</Text>
                   <Text style={styles.shopAddress}>{selectedShop.address}, {selectedShop.area}, {selectedShop.city}</Text>
                   <ActionButton title="View bookings" onPress={() => void openBookings(selectedShop.id)} />
@@ -1068,6 +1461,37 @@ function createPartnerStyles(colors: AppColors) {
     fontSize: 14,
     lineHeight: 20,
   },
+  pendingMessage: {
+    color: colors.text,
+    fontSize: 16,
+    lineHeight: 24,
+    backgroundColor: colors.card,
+    borderColor: colors.line,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 18,
+  },
+  photoGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+    marginVertical: 8,
+  },
+  photoItem: {
+    width: 130,
+    gap: 4,
+  },
+  photoImage: {
+    width: 130,
+    height: 96,
+    borderRadius: 10,
+    backgroundColor: colors.surface,
+  },
+  removePhotoLink: {
+    color: colors.mode === "dark" ? "#F28B82" : "#9B2C2C",
+    fontSize: 13,
+    fontWeight: "700",
+  },
   shopCard: {
     backgroundColor: colors.card,
     borderRadius: 14,
@@ -1196,6 +1620,29 @@ function createPartnerStyles(colors: AppColors) {
     fontSize: 17,
     fontWeight: "800",
     marginTop: 2,
+  },
+  accountDetailGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  accountDetailCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 13,
+    flexBasis: "45%",
+    flexGrow: 1,
+    gap: 6,
+    minWidth: 0,
+    padding: 13,
+  },
+  accountDetailLabel: {
+    color: colors.muted,
+    fontSize: 12,
+  },
+  accountDetailValue: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "700",
   },
   dashboardGrid: {
     flexDirection: "row",

@@ -1,5 +1,10 @@
 import { API_URL } from "../../shared/api";
 import { getSupabaseClient } from "../../shared/supabase";
+import type { ImagePickerAsset } from "expo-image-picker";
+import { getShopPhotoMimeType } from "./shop-photos";
+
+export const PARTNER_PENDING_ERROR =
+  "Your GroomX Partner account is currently under review. Our admin team is reviewing your registration. Once your account is approved, you will be able to log in and access your partner dashboard. Thank you for your patience.";
 
 export type ServiceAudience = "men" | "women" | "children";
 
@@ -9,6 +14,18 @@ export type PartnerAccountInput = {
   phone: string;
   email: string;
   password: string;
+};
+
+export type PartnerAccountProfile = {
+  id: string;
+  firstName: string;
+  secondName: string | null;
+  lastName: string;
+  email: string;
+  phone: string;
+  isVerified: boolean;
+  createdAt: string;
+  supabaseAuthUserId: string | null;
 };
 
 export type ShopApplicationInput = {
@@ -23,7 +40,6 @@ export type ShopApplicationInput = {
   category: string;
   priceFrom: string;
   bookingCapacity: string;
-  photoUrl: string;
   latitude: string;
   longitude: string;
   services: {
@@ -41,6 +57,7 @@ export type ShopApplicationInput = {
 };
 
 export type ShopApplicationSubmission = ShopApplicationInput & {
+  submissionKey: string;
   termsAccepted: true;
   termsVersion: string;
 };
@@ -59,6 +76,8 @@ export type PartnerShop = {
   priceFrom: number;
   bookingCapacity: number;
   photoUrl: string | null;
+  photoUrls: string[];
+  photoPaths: string[];
   latitude: number;
   longitude: number;
   verificationStatus: "pending" | "verified" | "rejected";
@@ -194,6 +213,7 @@ export type PartnerAnalytics = {
 
 type AccountResponse = {
   token: string;
+  onboarding?: boolean;
   partner: {
     name: string;
     email: string;
@@ -205,7 +225,7 @@ async function request<T>(
   path: string,
   token?: string,
   body?: unknown,
-  method?: "GET" | "POST" | "PATCH",
+  method?: "GET" | "POST" | "PATCH" | "DELETE",
 ): Promise<T> {
   if (!API_URL) {
     throw new Error("Set EXPO_PUBLIC_API_URL to the deployed GroomX API address.");
@@ -219,7 +239,7 @@ async function request<T>(
     headers.authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(`${API_URL.replace(/\/+$/, "")}${path}`, {
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -246,8 +266,12 @@ async function request<T>(
 export function signUpPartner(input: PartnerAccountInput): Promise<AccountResponse> {
   return request<AccountResponse>("/partner/signup", undefined, input).then(async (result) => {
     const supabase = getSupabaseClient();
-    if (supabase) {
-      await supabase.auth.signInWithPassword({ email: result.partner.email, password: input.password });
+    if (!supabase) {
+      throw new Error("Supabase Auth is not configured in this app build.");
+    }
+    const { error } = await supabase.auth.signInWithPassword({ email: result.partner.email, password: input.password });
+    if (error) {
+      throw new Error("Your Partner account was created, but secure sign-in could not be established. Please log in.");
     }
     return result;
   });
@@ -258,13 +282,27 @@ export function logInPartner(input: {
   phone?: string;
   password: string;
 }): Promise<AccountResponse> {
-  return request<AccountResponse>("/partner/login", undefined, input).then(async (result) => {
-    const supabase = getSupabaseClient();
-    if (supabase) {
-      await supabase.auth.signInWithPassword({ email: result.partner.email, password: input.password });
-    }
-    return result;
-  });
+  return request<AccountResponse>("/partner/login", undefined, input)
+    .then(async (result) => {
+      const supabase = getSupabaseClient();
+      if (!supabase) {
+        throw new Error("Supabase Auth is not configured in this app build.");
+      }
+      const { error } = await supabase.auth.signInWithPassword({ email: result.partner.email, password: input.password });
+      if (error) {
+        throw new Error("Could not establish a secure Partner session. Please try again.");
+      }
+      return result;
+    })
+    .catch(async (reason) => {
+      if (reason instanceof Error && reason.message === PARTNER_PENDING_ERROR && input.email) {
+        const supabase = getSupabaseClient();
+        if (supabase) {
+          await supabase.auth.signInWithPassword({ email: input.email, password: input.password });
+        }
+      }
+      throw reason;
+    });
 }
 
 export function submitShopApplication(
@@ -274,8 +312,118 @@ export function submitShopApplication(
   return request<{ shop: PartnerShop }>("/partner/shops", token, input);
 }
 
+export function submitGoogleShopApplication(
+  accessToken: string,
+  input: ShopApplicationSubmission,
+): Promise<{
+  token: string;
+  partner: { name: string; email: string; phone: string };
+  shop: PartnerShop;
+}> {
+  return request("/partner/google/shops", undefined, { accessToken, application: input });
+}
+
 export function getMyShops(token: string): Promise<{ shops: PartnerShop[] }> {
   return request<{ shops: PartnerShop[] }>("/partner/shops", token);
+}
+
+export function getPartnerAccount(token: string): Promise<{ account: PartnerAccountProfile }> {
+  return request<{ account: PartnerAccountProfile }>("/partner/account", token);
+}
+
+export async function uploadPartnerShopPhotos(
+  token: string,
+  account: PartnerAccountProfile,
+  shopId: string,
+  assets: ImagePickerAsset[],
+  existingPaths: string[] = [],
+  onProgress?: (uploaded: number, total: number) => void,
+): Promise<{ photoUrls: string[]; photoPaths: string[] }> {
+  if (assets.length === 0) return { photoUrls: [], photoPaths: existingPaths };
+  if (existingPaths.length + assets.length > 4) {
+    throw new Error("You can upload up to four shop photos per shop.");
+  }
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error("Supabase Storage is not configured in this app build.");
+  }
+  const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError || !session || session.user.id !== account.supabaseAuthUserId) {
+    throw new Error("Your secure Partner session is unavailable. Please log in again before uploading photos.");
+  }
+
+  const uploadedPaths: string[] = [];
+  try {
+    for (const [index, asset] of assets.entries()) {
+      const mimeType = getShopPhotoMimeType(asset);
+      if (!mimeType) {
+        throw new Error("Shop photos must be JPG, PNG, or WebP images.");
+      }
+      const response = await fetch(asset.uri);
+      if (!response.ok) {
+        throw new Error("Could not read one of the selected shop photos.");
+      }
+      const image = await response.blob();
+      if (image.size > 10 * 1024 * 1024) {
+        throw new Error("Each shop photo must be 10 MB or smaller.");
+      }
+      const extension =
+        mimeType === "image/jpeg" ? "jpg" :
+        mimeType === "image/png" ? "png" :
+        "webp";
+      const path = `partner-${account.id}/shop-${shopId}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}.${extension}`;
+      const { error } = await supabase.storage
+        .from("shop-photos")
+        .upload(path, image, { contentType: mimeType, upsert: false });
+      if (error) {
+        throw new Error(`Could not upload a shop photo: ${error.message}`);
+      }
+      uploadedPaths.push(path);
+      onProgress?.(index + 1, assets.length);
+    }
+
+    const saved = await request<{ photoUrls: string[]; photoPaths: string[] }>(
+      `/partner/shops/${encodeURIComponent(shopId)}/photos`,
+      token,
+      { paths: [...existingPaths, ...uploadedPaths] },
+      "PATCH",
+    );
+    return saved;
+  } catch (error) {
+    if (uploadedPaths.length > 0) {
+      try {
+        await request<{ ok: true }>(
+          `/partner/shops/${encodeURIComponent(shopId)}/photos`,
+          token,
+          { paths: uploadedPaths },
+          "DELETE",
+        );
+      } catch (cleanupError) {
+        console.error(
+          "Could not clean up failed shop photo upload:",
+          cleanupError instanceof Error ? cleanupError.message : cleanupError,
+        );
+      }
+    }
+    throw error;
+  }
+}
+
+export function updatePartnerShopPhotos(
+  token: string,
+  shopId: string,
+  paths: string[],
+): Promise<{ photoUrls: string[]; photoPaths: string[] }> {
+  return request<{ photoUrls: string[]; photoPaths: string[] }>(
+    `/partner/shops/${encodeURIComponent(shopId)}/photos`,
+    token,
+    { paths },
+    "PATCH",
+  );
+}
+
+export function deleteIncompletePartnerShop(token: string, shopId: string): Promise<{ ok: true }> {
+  return request<{ ok: true }>(`/partner/shops/${encodeURIComponent(shopId)}`, token, undefined, "DELETE");
 }
 
 export function getPartnerBookings(

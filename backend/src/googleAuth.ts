@@ -1,5 +1,12 @@
 import { randomBytes, scryptSync } from "node:crypto";
 import { createSessionToken } from "./authToken.ts";
+import { normalizeGroomXEmail, normalizeIndianPhone } from "./identity.ts";
+import {
+  createShopApplication,
+  normalizeShopApplicationBody,
+  type PartnerShop,
+  type ShopApplicationBody,
+} from "./partner.ts";
 import { supabase } from "./supabase.ts";
 
 type GoogleAuthUser = {
@@ -18,6 +25,7 @@ type ProfileRow = {
   email: string;
   phone: string;
   supabase_auth_user_id?: string | null;
+  is_verified: boolean;
 };
 
 type GoogleProfileInput = {
@@ -30,6 +38,8 @@ type GoogleProfileInput = {
 export type GoogleResolution =
   | { status: "customer"; customer: { name: string; email: string; phone: string }; token: string }
   | { status: "partner"; partner: { name: string; email: string; phone: string }; token: string }
+  | { status: "partner_pending"; partner: { name: string; email: string; phone: string }; token: string }
+  | { status: "partner_onboarding"; partner: { name: string; email: string; phone: string }; token: string }
   | {
       status: "onboarding_required";
       profile: { email: string; name: string; avatarUrl: string | null };
@@ -77,7 +87,7 @@ async function getVerifiedGoogleUser(accessToken: string): Promise<GoogleAuthUse
   ) {
     throw new Error("A verified Google account is required.");
   }
-  return { ...user, email: user.email.trim().toLowerCase() };
+  return { ...user, email: normalizeGroomXEmail(user.email) };
 }
 
 async function isAdminEmail(email: string): Promise<boolean> {
@@ -95,7 +105,7 @@ async function isAdminEmail(email: string): Promise<boolean> {
 async function getProfileByAuthId(table: "users" | "partner_accounts", userId: string) {
   return supabase
     .from(table)
-    .select("id, first_name, second_name, last_name, email, phone, supabase_auth_user_id")
+    .select("id, first_name, second_name, last_name, email, phone, supabase_auth_user_id, is_verified")
     .eq("supabase_auth_user_id", userId)
     .maybeSingle();
 }
@@ -103,8 +113,8 @@ async function getProfileByAuthId(table: "users" | "partner_accounts", userId: s
 async function getProfileByEmail(table: "users" | "partner_accounts", email: string) {
   return supabase
     .from(table)
-    .select("id, first_name, second_name, last_name, email, phone, supabase_auth_user_id")
-    .eq("email", email)
+    .select("id, first_name, second_name, last_name, email, phone, supabase_auth_user_id, is_verified")
+    .ilike("email", email)
     .maybeSingle();
 }
 
@@ -129,7 +139,7 @@ async function linkExistingProfile(
     })
     .eq("id", profile.id)
     .is("supabase_auth_user_id", null)
-    .select("id, first_name, second_name, last_name, email, phone, supabase_auth_user_id")
+    .select("id, first_name, second_name, last_name, email, phone, supabase_auth_user_id, is_verified")
     .maybeSingle();
 
   if (error) {
@@ -159,17 +169,42 @@ function customerRegistrationResponse(row: ProfileRow) {
   return { role: "customer" as const, customer: result.customer, token: result.token };
 }
 
-function partnerRegistrationResponse(row: ProfileRow) {
-  const result = partnerResponse(row);
-  return { role: "partner" as const, partner: result.partner, token: result.token };
-}
-
 function partnerResponse(row: ProfileRow) {
   return {
     status: "partner" as const,
     partner: { name: displayName(row) || "Partner", email: row.email, phone: row.phone },
     token: createSessionToken(row.id, "shop_owner"),
   };
+}
+
+async function resolvePartnerProfile(row: ProfileRow): Promise<GoogleResolution> {
+  if (row.is_verified) {
+    return partnerResponse(row);
+  }
+
+  const { count, error } = await supabase
+    .from("partner_shops")
+    .select("id", { count: "exact", head: true })
+    .eq("owner_id", row.id);
+  if (error) {
+    throw new Error("Could not check the Partner registration status.");
+  }
+  const partner = {
+    name: displayName(row) || "Partner",
+    email: row.email,
+    phone: row.phone,
+  };
+  return (count ?? 0) === 0
+    ? {
+        status: "partner_onboarding",
+        partner,
+        token: createSessionToken(row.id, "shop_owner"),
+      }
+    : {
+        status: "partner_pending",
+        partner,
+        token: createSessionToken(row.id, "shop_owner"),
+      };
 }
 
 export async function resolveGoogleAccount(accessToken: string): Promise<GoogleResolution> {
@@ -200,7 +235,7 @@ export async function resolveGoogleAccount(accessToken: string): Promise<GoogleR
     return customerResponse(customer.data as ProfileRow);
   }
   if (partner.data) {
-    return partnerResponse(partner.data as ProfileRow);
+    return resolvePartnerProfile(partner.data as ProfileRow);
   }
 
   const [customerByEmail, partnerByEmail] = await Promise.all([
@@ -237,7 +272,7 @@ export async function resolveGoogleAccount(accessToken: string): Promise<GoogleR
         credentialOnly: false,
       };
     }
-    return partnerResponse(linked);
+    return resolvePartnerProfile(linked);
   }
 
   const picture = user.user_metadata.picture ?? user.user_metadata.avatar_url;
@@ -258,12 +293,8 @@ export async function resolveGoogleAccount(accessToken: string): Promise<GoogleR
 
 export async function registerGoogleProfile(
   accessToken: string,
-  role: "customer" | "partner",
   input: GoogleProfileInput,
-): Promise<
-  | { role: "customer"; customer: { name: string; email: string; phone: string }; token: string }
-  | { role: "partner"; partner: { name: string; email: string; phone: string }; token: string }
-> {
+): Promise<{ role: "customer"; customer: { name: string; email: string; phone: string }; token: string }> {
   const user = await getVerifiedGoogleUser(accessToken);
   if (await isAdminEmail(user.email)) {
     throw new Error("Admin accounts cannot use Google Sign-In.");
@@ -272,9 +303,9 @@ export async function registerGoogleProfile(
   const firstName = input.firstName.trim();
   const secondName = input.secondName?.trim() ?? "";
   const lastName = input.lastName.trim();
-  const phone = input.phone.replace(/\D/g, "");
-  if (firstName.length < 2 || lastName.length < 2 || phone.length < 10 || phone.length > 15) {
-    throw new Error("Enter your first name, last name, and a valid phone number.");
+  const phone = normalizeIndianPhone(input.phone);
+  if (firstName.length < 2 || lastName.length < 2 || !/^[6-9]\d{9}$/.test(phone)) {
+    throw new Error("Enter your first name, last name, and a valid 10-digit Indian mobile number.");
   }
 
   const [customer, partner] = await Promise.all([
@@ -287,14 +318,11 @@ export async function registerGoogleProfile(
   if (customer.data && partner.data) {
     throw new Error("This Google account has conflicting GroomX roles. Contact support.");
   }
-  if (customer.data || partner.data) {
-    if (role === "customer" && customer.data) {
-      return customerRegistrationResponse(customer.data as ProfileRow);
-    }
-    if (role === "partner" && partner.data) {
-      return partnerRegistrationResponse(partner.data as ProfileRow);
-    }
-    throw new Error("This Google account already has a different GroomX role. Its role cannot be changed here.");
+  if (customer.data) {
+    return customerRegistrationResponse(customer.data as ProfileRow);
+  }
+  if (partner.data) {
+    throw new Error("This Google account already has a Partner profile. Continue to your shop application.");
   }
 
   const [customerByEmail, partnerByEmail] = await Promise.all([
@@ -307,30 +335,24 @@ export async function registerGoogleProfile(
   if (customerByEmail.data && partnerByEmail.data) {
     throw new Error("This email is attached to more than one GroomX role. Contact support.");
   }
-  if (customerByEmail.data || partnerByEmail.data) {
-    const existingRole = customerByEmail.data ? "customer" : "partner";
-    if (existingRole !== role) {
-      throw new Error("This email already has a different GroomX role. Its role cannot be changed here.");
-    }
-    const table = existingRole === "customer" ? "users" : "partner_accounts";
-    const existing = (customerByEmail.data ?? partnerByEmail.data) as ProfileRow;
-    const linked = await linkExistingProfile(table, existing, user.id);
+  if (partnerByEmail.data) {
+    throw new Error("This Google account already has a Partner profile. Continue to your shop application.");
+  }
+  if (customerByEmail.data) {
+    const linked = await linkExistingProfile("users", customerByEmail.data as ProfileRow, user.id);
     if (!linked) {
       throw new Error("This GroomX profile is already linked to another sign-in. Contact support.");
     }
-    return existingRole === "customer"
-      ? customerRegistrationResponse(linked)
-      : partnerRegistrationResponse(linked);
+    return customerRegistrationResponse(linked);
   }
 
-  const table = role === "customer" ? "users" : "partner_accounts";
   const { data, error } = await supabase
-    .from(table)
+    .from("users")
     .insert({
       email: user.email,
       phone,
       password_hash: randomPasswordHash(),
-      is_verified: role === "customer",
+      is_verified: true,
       first_name: firstName,
       second_name: secondName || null,
       last_name: lastName,
@@ -342,27 +364,144 @@ export async function registerGoogleProfile(
 
   if (error || !data) {
     if (error?.code === "23505") {
-      const [createdCustomer, createdPartner] = await Promise.all([
-        getProfileByAuthId("users", user.id),
-        getProfileByAuthId("partner_accounts", user.id),
-      ]);
-      if (createdCustomer.data && !createdPartner.data && role === "customer") {
+      const createdCustomer = await getProfileByAuthId("users", user.id);
+      if (createdCustomer.data) {
         return customerRegistrationResponse(createdCustomer.data as ProfileRow);
-      }
-      if (createdPartner.data && !createdCustomer.data && role === "partner") {
-        return partnerRegistrationResponse(createdPartner.data as ProfileRow);
-      }
-      if (createdCustomer.data || createdPartner.data) {
-        throw new Error("This Google account already has a different GroomX role. Its role cannot be changed here.");
       }
       throw new Error("An account already uses this email or phone number. Check the details and retry.");
     }
-    console.error(`Google ${role} registration failed: ${error?.code ?? ""} ${error?.message ?? ""}`);
+    console.error(`Google customer registration failed: ${error?.code ?? ""} ${error?.message ?? ""}`);
     throw new Error("Could not save your GroomX profile. Please try again.");
   }
 
-  const profile = data as ProfileRow;
-  return role === "customer"
-    ? customerRegistrationResponse(profile)
-    : partnerRegistrationResponse(profile);
+  return customerRegistrationResponse(data as ProfileRow);
+}
+
+export async function submitGooglePartnerShop(
+  accessToken: string,
+  body: ShopApplicationBody,
+): Promise<{
+  token: string;
+  partner: { name: string; email: string; phone: string };
+  shop: PartnerShop;
+}> {
+  const user = await getVerifiedGoogleUser(accessToken);
+  if (await isAdminEmail(user.email)) {
+    throw new Error("Admin accounts cannot submit Partner applications.");
+  }
+
+  const normalizedApplication = normalizeShopApplicationBody(body);
+  if ("error" in normalizedApplication) {
+    throw new Error(normalizedApplication.error);
+  }
+  const application = normalizedApplication.application;
+  const [customerById, partnerById] = await Promise.all([
+    getProfileByAuthId("users", user.id),
+    getProfileByAuthId("partner_accounts", user.id),
+  ]);
+  if (customerById.error || partnerById.error) {
+    throw new Error("Could not verify the authenticated GroomX profile.");
+  }
+  if (customerById.data && partnerById.data) {
+    throw new Error("This Google account has conflicting GroomX roles. Contact support.");
+  }
+  if (customerById.data) {
+    throw new Error("This Google account is already registered as a customer.");
+  }
+
+  let partner = partnerById.data as ProfileRow | null;
+  let createdPartner = false;
+  if (!partner) {
+    const [customerByEmail, partnerByEmail] = await Promise.all([
+      getProfileByEmail("users", user.email),
+      getProfileByEmail("partner_accounts", user.email),
+    ]);
+    if (customerByEmail.error || partnerByEmail.error) {
+      throw new Error("Could not check for an existing GroomX account.");
+    }
+    if (customerByEmail.data) {
+      throw new Error("This email already belongs to a customer account.");
+    }
+    if (partnerByEmail.data) {
+      partner = await linkExistingProfile(
+        "partner_accounts",
+        partnerByEmail.data as ProfileRow,
+        user.id,
+      );
+      if (!partner) {
+        throw new Error("This Partner profile is linked to another sign-in.");
+      }
+    } else {
+      const nameParts = googleName(user).split(/\s+/).filter(Boolean);
+      const firstName = nameParts.shift() ?? user.email.split("@")[0];
+      const secondName = nameParts.length > 1 ? nameParts.slice(0, -1).join(" ") : null;
+      const lastName = nameParts.length > 0 ? nameParts[nameParts.length - 1] : "";
+      const { data, error } = await supabase
+        .from("partner_accounts")
+        .insert({
+          email: user.email,
+          phone: application.phone,
+          password_hash: randomPasswordHash(),
+          is_verified: false,
+          first_name: firstName,
+          second_name: secondName,
+          last_name: lastName,
+          supabase_auth_user_id: user.id,
+          google_linked_at: new Date().toISOString(),
+        })
+        .select("id, first_name, second_name, last_name, email, phone, supabase_auth_user_id, is_verified")
+        .maybeSingle();
+
+      if (error || !data) {
+        const concurrent = await getProfileByAuthId("partner_accounts", user.id);
+        if (concurrent.error || !concurrent.data) {
+          if (error?.code === "23505") {
+            throw new Error("An account already uses this email or phone number.");
+          }
+          console.error(`Google Partner initialization failed: ${error?.code ?? ""} ${error?.message ?? ""}`);
+          throw new Error("Could not initialize the Partner application. Please retry.");
+        }
+        partner = concurrent.data as ProfileRow;
+      } else {
+        partner = data as ProfileRow;
+        createdPartner = true;
+      }
+    }
+  }
+
+  if (normalizeIndianPhone(partner.phone) !== application.phone) {
+    throw new Error("The shop contact number must match your Partner account phone number.");
+  }
+
+  const result = await createShopApplication(partner.id, body);
+  if ("error" in result) {
+    if (createdPartner) {
+      const { count, error: countError } = await supabase
+        .from("partner_shops")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", partner.id);
+      if (!countError && (count ?? 0) === 0) {
+        const { error: cleanupError } = await supabase
+          .from("partner_accounts")
+          .delete()
+          .eq("id", partner.id)
+          .eq("supabase_auth_user_id", user.id)
+          .eq("is_verified", false);
+        if (cleanupError) {
+          console.error(`Unsubmitted Partner account cleanup failed: ${cleanupError.message}`);
+        }
+      }
+    }
+    throw new Error(result.error);
+  }
+
+  return {
+    token: createSessionToken(partner.id, "shop_owner"),
+    partner: {
+      name: displayName(partner) || "Partner",
+      email: partner.email,
+      phone: partner.phone,
+    },
+    shop: result.shop,
+  };
 }

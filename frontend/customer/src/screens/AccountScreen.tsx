@@ -203,10 +203,9 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
                   <Text style={styles.paymentLabel}>Total</Text>
                   {booking.platformFeePaise > 0 ? (
                     <Text style={styles.paymentNote}>
-                      Platform fee {formatRupees(booking.platformFeePaise / 100)}
                       {booking.paymentStatus === "unpaid"
-                        ? ` · ${formatRupees(booking.totalPrice - booking.platformFeePaise / 100)} due at shop`
-                        : ` · ${booking.platformFeeStatus.replace(/_/g, " ")}`}
+                        ? "Payment pending"
+                        : booking.platformFeeStatus.replace(/_/g, " ")}
                     </Text>
                   ) : booking.paymentStatus === "refund_required" ? (
                     <Text style={styles.paymentNote}>Refund requires support</Text>
@@ -232,7 +231,7 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
                   style={({ pressed }) => [styles.paymentButton, pressed && styles.paymentButtonPressed]}
                 >
                   <MaterialCommunityIcons name="lock-check-outline" size={18} color={colors.accentText} />
-                  <Text style={styles.paymentButtonText}>Continue payment</Text>
+                  <Text style={styles.paymentButtonText}>Complete Payment</Text>
                 </Pressable>
               ) : null}
             </View>

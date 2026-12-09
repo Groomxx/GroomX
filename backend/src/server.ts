@@ -32,9 +32,12 @@ import {
   findCustomer,
   findPartner,
   getCustomerAccountProfile,
-  findOrCreateGoogleCustomer,
   type LoginBody,
 } from "./login.ts";
+import {
+  registerGoogleProfile,
+  resolveGoogleAccount,
+} from "./googleAuth.ts";
 import {
   createShopApplication,
   listOwnerShops,
@@ -228,27 +231,53 @@ async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<v
   }
 }
 
-async function handleGoogleLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const body = await readBody(
-    req,
-    res,
-    (value): value is { accessToken: string } =>
-      isRecord(value) && typeof value.accessToken === "string" && value.accessToken.length > 0,
+async function handleGoogleResolve(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = await readBody(req, res, (value): value is { accessToken: string } =>
+    isRecord(value) && typeof value.accessToken === "string" && value.accessToken.length > 0,
   );
   if (!body) {
     return;
   }
-
   try {
-    const result = await findOrCreateGoogleCustomer(body.accessToken);
-    if ("error" in result) {
-      send(res, 403, { error: result.error });
-      return;
-    }
-    send(res, 200, result);
+    send(res, 200, await resolveGoogleAccount(body.accessToken));
   } catch (error) {
-    console.error("Google login request failed:", error);
-    send(res, 500, { error: "Could not complete Google Sign-In. Please try again." });
+    send(res, 403, {
+      error: error instanceof Error ? error.message : "Google authentication could not be verified.",
+    });
+  }
+}
+
+async function handleGoogleRegister(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const body = await readBody(
+    req,
+    res,
+    (value): value is {
+      accessToken: string;
+      role: "customer" | "partner";
+      firstName: string;
+      secondName?: string;
+      lastName: string;
+      phone: string;
+    } =>
+      isRecord(value) &&
+      typeof value.accessToken === "string" &&
+      value.accessToken.length > 0 &&
+      (value.role === "customer" || value.role === "partner") &&
+      typeof value.firstName === "string" &&
+      (value.secondName === undefined || typeof value.secondName === "string") &&
+      typeof value.lastName === "string" &&
+      typeof value.phone === "string",
+  );
+  if (!body) {
+    return;
+  }
+  try {
+    const result = await registerGoogleProfile(body.accessToken, body.role, body);
+    send(res, 201, result);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not save your GroomX profile.";
+    const status = message.includes("already") ? 409 : 400;
+    send(res, status, { error: message });
   }
 }
 
@@ -788,12 +817,16 @@ const server = createServer((req, res) => {
     void handlePartnerShops(req, res);
     return;
   }
-  if (path === "/auth/google") {
+  if (path === "/auth/google/resolve" || path === "/auth/google/register") {
     if (req.method !== "POST") {
       send(res, 405, { error: "Use POST for this endpoint." }, { allow: "POST, OPTIONS" });
       return;
     }
-    void handleGoogleLogin(req, res);
+    if (path === "/auth/google/resolve") {
+      void handleGoogleResolve(req, res);
+    } else {
+      void handleGoogleRegister(req, res);
+    }
     return;
   }
   if (path === "/signup" || path === "/login") {

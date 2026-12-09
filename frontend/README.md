@@ -20,6 +20,34 @@ An iOS cloud build can be started with
 `npx eas-cli@latest build --platform ios --profile production` (an Apple
 Developer account is required for distribution).
 
+## Google sign-in
+
+Google sign-in uses Supabase Auth with the PKCE flow. In Supabase, add the app
+callback URLs to **Authentication → URL Configuration → Redirect URLs**:
+
+- Local web: `http://localhost:8081/`
+- Production web: `https://<your-app-host>/`
+- Android development/production builds: `groomx://auth/callback`
+- Expo Go development: add the exact `exp://<dev-server-host>:8081/--/auth/callback`
+  URL generated on that device. Expo Go URLs can change; a development build
+  uses the stable `groomx://auth/callback` scheme.
+
+In Google Cloud Console, the authorized redirect URI is the Supabase callback:
+`<EXPO_PUBLIC_SUPABASE_URL>/auth/v1/callback`. Keep the Google provider enabled
+in Supabase. The web app returns to its existing root entry point and handles
+the PKCE callback there; it does not require an Expo Router route. New verified
+Google users choose Customer or Salon Partner, then complete the matching
+profile form; partner shop details and approval remain a separate onboarding
+step. Existing profiles with the same verified email retain their existing
+role and are linked to that Google identity. Admin accounts remain credential
+only.
+
+Before deploying the backend Google-auth endpoints, apply
+`../supabase/migrations/20261208223000_groomx_google_account_linking.sql` to the
+project database. It adds the nullable Auth-user links, foreign keys, unique
+indexes, and cross-table role guard. Review the project’s existing schema and
+back up production data before applying it.
+
 ## Build an Android APK
 
 The preview EAS profile creates an installable APK in the cloud, so Android

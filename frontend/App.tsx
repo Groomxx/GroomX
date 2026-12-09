@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { StatusBar } from "expo-status-bar";
-import { BackHandler, StyleSheet, View } from "react-native";
+import { BackHandler, Platform, StyleSheet, Text, View } from "react-native";
 import * as Updates from "expo-updates";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
@@ -12,10 +12,12 @@ import {
 } from "./customer/src/data/shops";
 import { getVerifiedShops } from "./customer/src/data/marketplace";
 import { type TimeSlot } from "./customer/src/data/slots";
-import { type SignedInCustomer } from "./customer/src/data/account";
+import { getCustomerAccountProfile, type SignedInCustomer } from "./customer/src/data/account";
 import { ThemeProvider, useTheme } from "./customer/src/ui/theme";
 import { AccountScreen } from "./customer/src/screens/AccountScreen";
 import { AuthScreen } from "./customer/src/screens/AuthScreen";
+import { GoogleAccountConflictScreen } from "./customer/src/screens/GoogleAccountConflictScreen";
+import { GoogleRoleScreen } from "./customer/src/screens/GoogleRoleScreen";
 import { AboutScreen } from "./customer/src/screens/AboutScreen";
 import { DiscoverScreen } from "./customer/src/screens/DiscoverScreen";
 import { HomeScreen } from "./customer/src/screens/HomeScreen";
@@ -24,6 +26,15 @@ import { SlotsScreen } from "./customer/src/screens/SlotsScreen";
 import PartnerScreen from "./partner/screens/PartnerScreen";
 import AdminScreen from "./admin/screens/AdminScreen";
 import { deleteSession, getSession, setSession } from "./shared/sessionStorage";
+import {
+  getSupabaseClient,
+  getSupabaseConfigurationError,
+} from "./shared/supabase";
+import {
+  persistGoogleOnboardingRole,
+  resolveGoogleAccount,
+  type GoogleProfile,
+} from "./shared/googleAuth";
 
 export default function App() {
   return (
@@ -37,15 +48,33 @@ export default function App() {
 
 function AppRoot() {
   const { colors } = useTheme();
+  const [initialGoogleCallback] = useState(getInitialGoogleCallbackState);
   const [signedIn, setSignedIn] = useState(false);
   const [customer, setCustomer] = useState<SignedInCustomer | null>(null);
   const [customerToken, setCustomerToken] = useState("");
+  const [partnerDisplayName, setPartnerDisplayName] = useState("");
+  const [googleOnboarding, setGoogleOnboarding] = useState<{
+    profile: GoogleProfile;
+    role: "customer" | "partner" | null;
+  } | null>(null);
+  const [googleResolving, setGoogleResolving] = useState(initialGoogleCallback.pending);
+  const [googleAuthError, setGoogleAuthError] = useState(initialGoogleCallback.error);
+  const [googleAccountConflict, setGoogleAccountConflict] = useState("");
+  const [googleAccountConflictCredentialOnly, setGoogleAccountConflictCredentialOnly] = useState(false);
+  const [googleRoleSaving, setGoogleRoleSaving] = useState(false);
+  const [googleRoleError, setGoogleRoleError] = useState("");
+  const handledGoogleUserId = useRef("");
+  const pendingWebGoogleCallback = useRef(
+    initialGoogleCallback.pending || Boolean(initialGoogleCallback.error),
+  );
   const [accountOpen, setAccountOpen] = useState(false);
-  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(Boolean(initialGoogleCallback.error));
   const [partnerOpen, setPartnerOpen] = useState(false);
   const [partnerInitialMode, setPartnerInitialMode] = useState<"login" | "signup">("login");
   const [aboutOpen, setAboutOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [adminLoginOnly, setAdminLoginOnly] = useState(false);
+  const [adminLoginReturnTo, setAdminLoginReturnTo] = useState<"admin" | "general">("general");
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [selectedShop, setSelectedShop] = useState<Shop | null>(null);
   const [selectedServices, setSelectedServices] = useState<Service[]>([]);
@@ -85,15 +114,171 @@ function AppRoot() {
         try {
           const value = JSON.parse(saved) as { customer: SignedInCustomer; token: string };
           if (active && value.customer && value.token) {
-            setSignedIn(true);
-            setCustomer(value.customer);
-            setCustomerToken(value.token);
+            await getCustomerAccountProfile(value.token);
+            if (active) {
+              setSignedIn(true);
+              setCustomer(value.customer);
+              setCustomerToken(value.token);
+            }
           }
         } catch {
           await deleteSession("groomx-customer-session");
         }
       });
     return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (getInitialGoogleCallbackState().error) {
+      clearWebGoogleCallbackUrl();
+    }
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      return;
+    }
+    let active = true;
+    let resolving = false;
+
+    async function handleGoogleSession(
+      session: { access_token: string; user: { id: string; app_metadata: { provider?: string; providers?: string[] } } } | null,
+    ) {
+      if (!session) {
+        if (active) {
+          if (pendingWebGoogleCallback.current || isWebGoogleCallbackUrl()) {
+            clearWebGoogleCallbackUrl();
+            pendingWebGoogleCallback.current = false;
+            setGoogleAuthError((current) =>
+              current || "Could not establish the Google authentication session. Please try again.",
+            );
+            setPartnerOpen(false);
+            setLoginOpen(true);
+          }
+          setGoogleResolving(false);
+        }
+        return;
+      }
+      const { provider, providers = [] } = session.user.app_metadata;
+      if (provider !== "google" && !providers.includes("google")) {
+        if (pendingWebGoogleCallback.current || isWebGoogleCallbackUrl()) {
+          clearWebGoogleCallbackUrl();
+          pendingWebGoogleCallback.current = false;
+          setGoogleAuthError("The callback did not contain a Google authentication session.");
+          setPartnerOpen(false);
+          setLoginOpen(true);
+          setGoogleResolving(false);
+        }
+        return;
+      }
+      if (resolving || handledGoogleUserId.current === session.user.id) {
+        return;
+      }
+      resolving = true;
+      handledGoogleUserId.current = session.user.id;
+      setGoogleResolving(true);
+      setGoogleAuthError("");
+      try {
+        const result = await resolveGoogleAccount(session.access_token);
+        if (!active) {
+          return;
+        }
+        if (result.status === "customer") {
+          setPartnerOpen(false);
+          await setSession(
+            "groomx-customer-session",
+            JSON.stringify({ customer: result.customer, token: result.token }),
+          );
+          if (active) {
+            setCustomer(result.customer);
+            setCustomerToken(result.token);
+            setSignedIn(true);
+            setLoginOpen(false);
+            setGoogleOnboarding(null);
+          }
+        } else if (result.status === "partner") {
+          await setSession("groomx-partner-session", result.token);
+          if (active) {
+            setPartnerDisplayName(result.partner.name);
+            setPartnerInitialMode("login");
+            setPartnerOpen(true);
+            setLoginOpen(false);
+            setGoogleOnboarding(null);
+          }
+        } else if (result.status === "onboarding_required") {
+          setPartnerOpen(false);
+          setLoginOpen(false);
+          setGoogleRoleError("");
+          setGoogleOnboarding({
+            profile: result.profile,
+            role: result.role,
+          });
+          if (result.role === "partner") {
+            setPartnerInitialMode("signup");
+            setPartnerOpen(true);
+          }
+        } else {
+          await supabase?.auth.signOut();
+          if (active) {
+            setPartnerOpen(false);
+            setGoogleAccountConflict(result.error);
+            setGoogleAccountConflictCredentialOnly(result.credentialOnly);
+            setGoogleOnboarding(null);
+            setLoginOpen(false);
+          }
+        }
+      } catch (reason) {
+        handledGoogleUserId.current = "";
+        if (active) {
+          setGoogleAuthError(reason instanceof Error ? reason.message : "Google Sign-In could not be completed.");
+          setPartnerOpen(false);
+          setLoginOpen(true);
+          setGoogleOnboarding(null);
+        }
+      } finally {
+        resolving = false;
+        if (active) {
+          clearWebGoogleCallbackUrl();
+          pendingWebGoogleCallback.current = false;
+          setGoogleResolving(false);
+        }
+      }
+    }
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "INITIAL_SESSION" || event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+        void handleGoogleSession(session).catch((error: unknown) => {
+          if (active) {
+            clearWebGoogleCallbackUrl();
+            pendingWebGoogleCallback.current = false;
+            setGoogleAuthError(error instanceof Error ? error.message : "Could not restore Google Sign-In.");
+            setPartnerOpen(false);
+            setGoogleResolving(false);
+            setLoginOpen(true);
+          }
+        });
+      } else if (event === "SIGNED_OUT") {
+        handledGoogleUserId.current = "";
+      }
+    });
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (error) {
+        throw error;
+      }
+      return handleGoogleSession(data.session);
+    }).catch((reason: unknown) => {
+      if (active) {
+        clearWebGoogleCallbackUrl();
+        pendingWebGoogleCallback.current = false;
+        setGoogleAuthError(reason instanceof Error ? reason.message : "Could not restore Google Sign-In.");
+        setPartnerOpen(false);
+        setGoogleResolving(false);
+        setLoginOpen(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -197,7 +382,15 @@ function AppRoot() {
         return true;
       }
       if (loginOpen) {
-        setLoginOpen(false);
+        if (adminLoginOnly) {
+          setAdminLoginOnly(false);
+          if (adminLoginReturnTo === "admin") {
+            setLoginOpen(false);
+            setAdminOpen(true);
+          }
+        } else {
+          setLoginOpen(false);
+        }
         return true;
       }
       if (bookingOpen) {
@@ -217,9 +410,10 @@ function AppRoot() {
     });
 
     return () => subscription.remove();
-  }, [accountOpen, loginOpen, partnerOpen, aboutOpen, adminOpen, bookingOpen, selectedShop, selectedCategory, closeAdmin]);
+  }, [accountOpen, loginOpen, partnerOpen, aboutOpen, adminOpen, adminLoginOnly, adminLoginReturnTo, bookingOpen, selectedShop, selectedCategory, closeAdmin]);
 
   function logout() {
+    void getSupabaseClient()?.auth.signOut();
     void deleteSession("groomx-customer-session");
     setSignedIn(false);
     setCustomer(null);
@@ -252,21 +446,126 @@ function AppRoot() {
         onBack={closeAdmin}
         onRequestLogin={() => {
           setAdminOpen(false);
+          setAdminLoginOnly(true);
+          setAdminLoginReturnTo("admin");
           setLoginOpen(true);
+        }}
+      />
+    );
+  } else if (googleResolving) {
+    screen = (
+      <View style={[styles.container, styles.centered, { backgroundColor: colors.background }]}>
+        <Text style={{ color: colors.text, fontSize: 17, fontWeight: "600" }}>
+          Completing Google sign-in...
+        </Text>
+      </View>
+    );
+  } else if (googleAccountConflict) {
+    screen = (
+      <GoogleAccountConflictScreen
+        message={googleAccountConflict}
+        credentialOnly={googleAccountConflictCredentialOnly}
+        onUseExistingLogin={() => {
+          setGoogleAccountConflict("");
+          if (googleAccountConflictCredentialOnly) {
+            setAdminLoginOnly(true);
+            setAdminLoginReturnTo("general");
+          }
+          setGoogleAccountConflictCredentialOnly(false);
+          setLoginOpen(true);
+        }}
+        onBack={() => {
+          setGoogleAccountConflict("");
+          setGoogleAccountConflictCredentialOnly(false);
+          setLoginOpen(false);
+        }}
+      />
+    );
+  } else if (googleOnboarding?.role === null) {
+    screen = (
+      <GoogleRoleScreen
+        profile={googleOnboarding.profile}
+        saving={googleRoleSaving}
+        error={googleRoleError}
+        onSelect={async (role) => {
+          setGoogleRoleSaving(true);
+          setGoogleRoleError("");
+          try {
+            await persistGoogleOnboardingRole(role);
+            setGoogleOnboarding((current) => current ? { ...current, role } : current);
+            if (role === "partner") {
+              setPartnerInitialMode("signup");
+              setPartnerOpen(true);
+            }
+          } catch (reason) {
+            setGoogleRoleError(reason instanceof Error ? reason.message : "Could not save your registration progress.");
+          } finally {
+            setGoogleRoleSaving(false);
+          }
+        }}
+        onCancel={() => {
+          if (googleRoleSaving) {
+            return;
+          }
+          void getSupabaseClient()?.auth.signOut();
+          setGoogleOnboarding(null);
+          setGoogleRoleError("");
+          setGoogleAuthError("");
+          setPartnerOpen(false);
+        }}
+      />
+    );
+  } else if (googleOnboarding?.role === "customer") {
+    screen = (
+      <AuthScreen
+        categoryName="GroomX"
+        initialMode="signup"
+        googleRegistration={googleOnboarding.profile}
+        onBack={() => setGoogleOnboarding((current) => current ? { ...current, role: null } : current)}
+        onPartnerSignup={() => {
+          setGoogleOnboarding((current) => current ? { ...current, role: "partner" } : current);
+          setPartnerInitialMode("signup");
+          setPartnerOpen(true);
+        }}
+        onSuccess={async (result) => {
+          if (result.role !== "customer") {
+            throw new Error("The selected GroomX role could not be created.");
+          }
+          await setSession(
+            "groomx-customer-session",
+            JSON.stringify({ customer: result.customer, token: result.token }),
+          );
+          setCustomer(result.customer);
+          setCustomerToken(result.token);
+          setSignedIn(true);
+          setGoogleOnboarding(null);
+          setLoginOpen(false);
         }}
       />
     );
   } else if (partnerOpen) {
     screen = (
       <PartnerScreen
-        onBack={() => setPartnerOpen(false)}
+        onBack={() => {
+          setPartnerOpen(false);
+          setGoogleOnboarding((current) =>
+            current?.role === "partner" ? { ...current, role: null } : current,
+          );
+        }}
         initialMode={partnerInitialMode}
+        googleRegistration={
+          googleOnboarding?.role === "partner" ? googleOnboarding.profile : undefined
+        }
+        initialPartnerName={partnerDisplayName}
+        onGoogleRegistered={() => setGoogleOnboarding(null)}
         onRequestLogin={() => {
           setPartnerOpen(false);
           setLoginOpen(true);
         }}
         onLogout={() => {
+          void getSupabaseClient()?.auth.signOut();
           setPartnerOpen(false);
+          setPartnerDisplayName("");
           setSignedIn(false);
           setCustomer(null);
           setCustomerToken("");
@@ -290,7 +589,29 @@ function AppRoot() {
       <AuthScreen
         categoryName="GroomX"
         initialMode="login"
-        onBack={() => setLoginOpen(false)}
+        initialNotice={googleAuthError}
+        onBack={() => {
+          if (adminLoginOnly) {
+            setAdminLoginOnly(false);
+            if (adminLoginReturnTo === "admin") {
+              setLoginOpen(false);
+              setAdminOpen(true);
+            }
+          } else {
+            setLoginOpen(false);
+          }
+          setGoogleAuthError("");
+        }}
+        adminLoginOnly={adminLoginOnly}
+        onAdminLogin={() => {
+          setAdminLoginOnly(true);
+          setAdminLoginReturnTo("general");
+        }}
+        onPartnerSignup={() => {
+          setLoginOpen(false);
+          setPartnerInitialMode("signup");
+          setPartnerOpen(true);
+        }}
         onSuccess={async (result) => {
           if (result.role === "customer") {
             await setSession(
@@ -308,6 +629,9 @@ function AppRoot() {
             await setSession("groomx-admin-session", result.token);
             setAdminOpen(true);
           }
+          setAdminLoginOnly(false);
+          setAdminLoginReturnTo("general");
+          setGoogleAuthError("");
           setLoginOpen(false);
         }}
       />
@@ -373,8 +697,58 @@ function AppRoot() {
   );
 }
 
+function getInitialGoogleCallbackState(): { pending: boolean; error: string } {
+  if (Platform.OS !== "web" || typeof window === "undefined") {
+    return { pending: false, error: "" };
+  }
+  const callbackUrl = new URL(window.location.href);
+  const callbackPath = callbackUrl.pathname.replace(/\/+$/, "").endsWith("/auth/callback");
+  const callbackError = callbackUrl.searchParams.get("error") === "access_denied"
+    ? "Google Sign-In was cancelled. You can try again or use another login method."
+    : callbackUrl.searchParams.get("error_description") ?? callbackUrl.searchParams.get("error");
+  const code = callbackUrl.searchParams.get("code");
+  if (!callbackPath && !callbackError && !code) {
+    return { pending: false, error: "" };
+  }
+  if (callbackError) {
+    return { pending: false, error: callbackError };
+  }
+  const configurationError = getSupabaseConfigurationError();
+  if (configurationError) {
+    return { pending: false, error: configurationError };
+  }
+  if (!code) {
+    return {
+      pending: false,
+      error: "The Google callback did not include an authorization code. Please try again.",
+    };
+  }
+  return { pending: true, error: "" };
+}
+
+function isWebGoogleCallbackUrl(): boolean {
+  if (Platform.OS !== "web" || typeof window === "undefined") {
+    return false;
+  }
+  const url = new URL(window.location.href);
+  return url.pathname.replace(/\/+$/, "").endsWith("/auth/callback") ||
+    url.searchParams.has("code") ||
+    url.searchParams.has("error") ||
+    url.searchParams.has("error_description");
+}
+
+function clearWebGoogleCallbackUrl(): void {
+  if (isWebGoogleCallbackUrl()) {
+    window.history.replaceState(window.history.state, "", `${window.location.origin}/`);
+  }
+}
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  centered: {
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

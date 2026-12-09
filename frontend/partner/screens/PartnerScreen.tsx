@@ -17,6 +17,11 @@ import { PARTNER_TERMS_VERSION } from "../lib/partner-terms";
 import { dummyReviewsForShop } from "../lib/dummy-reviews";
 import { useTheme, type AppColors } from "../../customer/src/ui/theme";
 import {
+  beginGoogleSignIn,
+  registerGoogleProfile,
+  type GoogleProfile,
+} from "../../shared/googleAuth";
+import {
   getMyShops,
   getPartnerBookings,
   getPartnerVisitHistory,
@@ -66,15 +71,22 @@ export default function PartnerHomeScreen({
   onBack,
   onLogout,
   onRequestLogin,
+  googleRegistration,
+  onGoogleRegistered,
+  initialPartnerName,
   initialMode = "login",
 }: {
   onBack: () => void;
   onLogout?: () => void;
   onRequestLogin: () => void;
+  googleRegistration?: GoogleProfile;
+  onGoogleRegistered?: () => void;
+  initialPartnerName?: string;
   initialMode?: "login" | "signup";
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createPartnerStyles(colors), [colors]);
+  const googleNameParts = (googleRegistration?.name ?? "").trim().split(/\s+/);
   const [mode, setMode] = useState<ScreenMode>(initialMode);
   const [restoring, setRestoring] = useState(initialMode === "login");
   const [token, setToken] = useState("");
@@ -83,12 +95,13 @@ export default function PartnerHomeScreen({
   const [bookingShopId, setBookingShopId] = useState("");
   const [updatingBookingId, setUpdatingBookingId] = useState("");
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
+  const [firstName, setFirstName] = useState(googleNameParts[0] ?? "");
+  const [lastName, setLastName] = useState(googleNameParts.slice(1).join(" "));
   const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(googleRegistration?.email ?? "");
   const [password, setPassword] = useState("");
   const [shop, setShop] = useState<ShopApplicationInput>(createEmptyShop);
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -99,7 +112,7 @@ export default function PartnerHomeScreen({
   const [historyDatePreset, setHistoryDatePreset] = useState("30");
   const [historyDateFrom, setHistoryDateFrom] = useState("");
   const [historyDateTo, setHistoryDateTo] = useState("");
-  const [partnerName, setPartnerName] = useState("");
+  const [partnerName, setPartnerName] = useState(initialPartnerName ?? "");
   const [selectedShopId, setSelectedShopId] = useState("");
 
   async function loadShops(accessToken: string) {
@@ -109,6 +122,9 @@ export default function PartnerHomeScreen({
   }
 
   useEffect(() => {
+    if (googleRegistration || initialMode === "signup") {
+      return;
+    }
     let active = true;
     getSession(sessionKey)
       .then(async (savedToken) => {
@@ -142,7 +158,7 @@ export default function PartnerHomeScreen({
     return () => {
       active = false;
     };
-  }, []);
+  }, [googleRegistration, initialMode]);
 
   useEffect(() => {
     if (mode !== "bookings" || !bookingShopId || !token) {
@@ -192,13 +208,42 @@ export default function PartnerHomeScreen({
     setNotice("");
     setLoading(true);
     try {
-      const result = await signUpPartner({ firstName, lastName, phone, email, password });
-      setPartnerName(result.partner.name);
-      await saveToken(result.token);
+      if (googleRegistration) {
+        const result = await registerGoogleProfile(
+          "partner",
+          { firstName, lastName, phone },
+        );
+        if (result.role !== "partner") {
+          throw new Error("The selected GroomX role could not be created.");
+        }
+        setPartnerName(result.partner.name);
+        await saveToken(result.token);
+        onGoogleRegistered?.();
+      } else {
+        const result = await signUpPartner({ firstName, lastName, phone, email, password });
+        setPartnerName(result.partner.name);
+        await saveToken(result.token);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not sign in.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function googleLogin() {
+    setError("");
+    setNotice("");
+    setGoogleLoading(true);
+    try {
+      const result = await beginGoogleSignIn();
+      if (result === "cancelled") {
+        setNotice("Google Sign-In was cancelled.");
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not complete Google Sign-In.");
+    } finally {
+      setGoogleLoading(false);
     }
   }
 
@@ -462,24 +507,52 @@ export default function PartnerHomeScreen({
             <TextInput value={firstName} onChangeText={setFirstName} placeholder="First name" autoCapitalize="words" style={inputStyle} />
             <TextInput value={lastName} onChangeText={setLastName} placeholder="Last name" autoCapitalize="words" style={inputStyle} />
             <TextInput value={phone} onChangeText={setPhone} placeholder="Mobile number" keyboardType="phone-pad" style={inputStyle} />
-            <TextInput value={email} onChangeText={setEmail} placeholder="Email" keyboardType="email-address" autoCapitalize="none" style={inputStyle} />
-            <TextInput value={password} onChangeText={setPassword} placeholder="Password" secureTextEntry style={inputStyle} />
+            <TextInput
+              value={email}
+              onChangeText={googleRegistration ? undefined : setEmail}
+              placeholder="Email"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              editable={!googleRegistration}
+              style={inputStyle}
+            />
+            {!googleRegistration ? (
+              <TextInput value={password} onChangeText={setPassword} placeholder="Password" secureTextEntry style={inputStyle} />
+            ) : null}
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <ActionButton
-              title={loading ? "Please wait..." : "Create account"}
+              title={loading ? "Please wait..." : googleRegistration ? "Continue" : "Create account"}
               disabled={loading}
               onPress={() => void submitAccount()}
             />
-            <Pressable onPress={onRequestLogin}>
-              <Text style={styles.link}>Already a partner? Log in</Text>
-            </Pressable>
+            {!googleRegistration ? (
+              <>
+                <ActionButton
+                  title={googleLoading ? "Connecting..." : "Continue with Google"}
+                  disabled={loading || googleLoading}
+                  onPress={() => void googleLogin()}
+                />
+                <Pressable onPress={onRequestLogin}>
+                  <Text style={styles.link}>Already a partner? Log in</Text>
+                </Pressable>
+              </>
+            ) : null}
           </ScrollView>
         ) : null}
         {mode === "login" && restoring ? <ActivityIndicator color={colors.accent} /> : null}
         {mode === "login" && !restoring ? (
           <View style={styles.form}>
             {error ? <Text style={styles.error}>{error}</Text> : null}
-            <ActionButton title="Continue to log in" onPress={onRequestLogin} />
+            {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+            <ActionButton
+              title="Continue to log in"
+              onPress={onRequestLogin}
+            />
+            <ActionButton
+              title={googleLoading ? "Connecting..." : "Continue with Google"}
+              disabled={loading || googleLoading}
+              onPress={() => void googleLogin()}
+            />
             <Pressable onPress={() => setMode("signup")}>
               <Text style={styles.link}>New partner? Create an account</Text>
             </Pressable>

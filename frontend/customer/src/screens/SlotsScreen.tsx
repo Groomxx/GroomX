@@ -36,25 +36,25 @@ const dates = bookingDateChoices();
 
 function bookingStatusNotice(booking: CustomerBooking): string {
   if (booking.status === "confirmed") {
-    return "The shop approved your chair. Your 70% balance is payable at the shop.";
+    return "The shop approved your chair. Any remaining balance is payable at the shop.";
   }
   if (booking.status === "pending_approval") {
-    return "Your platform fee is paid. Waiting for the shop to check chair availability.";
+    return "Payment is complete. Waiting for the shop to check chair availability.";
   }
   if (booking.status === "pending_payment") {
-    return "Pay the 30% platform fee to send your request to the shop.";
+    return "Complete payment to send your request to the shop.";
   }
   if (booking.platformFeeStatus === "refunded") {
-    return "The shop could not confirm availability. Your platform fee has been refunded.";
+    return "The shop could not confirm availability. Your payment has been refunded.";
   }
   if (booking.platformFeeStatus === "refund_initiated") {
-    return "The shop could not confirm availability. Your platform-fee refund has been started.";
+    return "The shop could not confirm availability. Your refund has been started.";
   }
   if (booking.platformFeeStatus === "refund_required") {
     return "The shop could not confirm availability. Your fee refund needs support.";
   }
   if (booking.platformFeeStatus === "refund_failed") {
-    return "The platform-fee refund could not be processed. Contact support.";
+    return "The payment refund could not be processed. Contact support.";
   }
   if (booking.status === "expired") {
     return "The payment or shop-approval window expired. Please choose another time.";
@@ -94,8 +94,6 @@ export function SlotsScreen({
   const serviceIdsKey = useMemo(() => services.map((service) => service.id).join(","), [services]);
   const totalPrice = availability?.totalPrice ?? services.reduce((total, service) => total + service.price, 0);
   const totalMinutes = availability?.totalMinutes ?? services.reduce((total, service) => total + service.minutes, 0);
-  const platformFeePaise = booking?.platformFeePaise ?? totalPrice * 30;
-  const balanceDue = totalPrice - platformFeePaise / 100;
   const approvalSecondsLeft = booking?.approvalExpiresAt && clockNow > 0
     ? Math.max(0, Math.ceil((new Date(booking.approvalExpiresAt).getTime() - clockNow) / 1000))
     : null;
@@ -196,7 +194,7 @@ export function SlotsScreen({
       if (created.paymentUrl) {
         try {
           await Linking.openURL(created.paymentUrl);
-          setNotice("Pay the 30% platform fee. The shop will then have up to 3 minutes to approve chair availability.");
+          setNotice("The Razorpay checkout is open. The shop will have up to 3 minutes to approve availability after payment.");
         } catch {
           setNotice("The request is waiting for payment. Use the payment link below to continue.");
         }
@@ -330,20 +328,8 @@ export function SlotsScreen({
       </View>
 
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Payment</Text>
-      <View style={[styles.paymentSummary, { backgroundColor: colors.card, borderColor: colors.line }]}>
-        <View style={styles.paymentLine}>
-          <Text style={[styles.paymentLabel, { color: colors.text }]}>Pay now · 30% platform fee</Text>
-          <Text style={[styles.paymentAmount, { color: colors.text }]}>
-            {formatRupees(platformFeePaise / 100)}
-          </Text>
-        </View>
-        <View style={styles.paymentLine}>
-          <Text style={[styles.paymentLabel, { color: colors.muted }]}>Remaining balance · pay at shop</Text>
-          <Text style={[styles.paymentAmount, { color: colors.muted }]}>{formatRupees(balanceDue)}</Text>
-        </View>
-      </View>
       <Text style={[styles.note, { color: colors.muted }]}>
-        Pay the platform fee securely first. The shop then has 3 minutes to approve chair availability. If it declines or does not respond, the fee refund is started automatically.
+        Razorpay will show the exact payable amount. The shop then has 3 minutes to approve chair availability.
       </Text>
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -393,7 +379,7 @@ export function SlotsScreen({
               onPress={() => void Linking.openURL(booking.paymentUrl!).catch(() => setError("Could not open the payment link."))}
               style={[styles.confirmButton, { backgroundColor: colors.accent }]}
             >
-              <Text style={[styles.confirmButtonText, { color: colors.accentText }]}>Open payment page</Text>
+              <Text style={[styles.confirmButtonText, { color: colors.accentText }]}>Complete Payment</Text>
             </Pressable>
           ) : null}
           {booking.status === "pending_payment" || booking.status === "pending_approval" ? (
@@ -420,7 +406,7 @@ export function SlotsScreen({
           ]}
         >
           <Text style={[styles.confirmButtonText, { color: colors.accentText }]}>
-            {saving ? "Preparing payment..." : "Pay 30% platform fee"}
+            {saving ? "Preparing payment..." : "Complete Payment"}
           </Text>
         </Pressable>
       ) : null}

@@ -385,6 +385,16 @@ function HomeFeed({
     <View>
       {shopStatus ? <Text style={[styles.empty, { color: colors.muted }]}>{shopStatus}</Text> : null}
       {searching ? null : (
+        <Pressable
+          accessibilityRole="button"
+          style={styles.nearby}
+          onPress={() => onOpenCategory("haircut")}
+        >
+          <Text style={styles.nearbyText}>Find nearby barbers</Text>
+          <MaterialCommunityIcons name="map-marker" size={18} color={colors.accentText} />
+        </Pressable>
+      )}
+      {searching ? null : (
         <>
           <ScrollView
             ref={heroRef}
@@ -501,12 +511,6 @@ function HomeFeed({
         </>
       ) : null}
 
-      {searching ? null : (
-        <Pressable style={styles.nearby} onPress={() => onOpenCategory("haircut")}>
-          <Text style={styles.nearbyText}>Find nearby barbers</Text>
-          <MaterialCommunityIcons name="map-marker" size={18} color={colors.accentText} />
-        </Pressable>
-      )}
     </View>
   );
 }
@@ -1117,6 +1121,8 @@ function createDiscoverStyles(colors: AppColors) {
   },
   nearby: {
     marginTop: 12,
+    marginBottom: 18,
+    paddingHorizontal: 16,
     minHeight: 52,
     borderRadius: 26,
     backgroundColor: colors.accent,

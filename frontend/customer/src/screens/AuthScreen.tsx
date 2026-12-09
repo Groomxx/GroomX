@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 import { BackHandler, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import * as Linking from "expo-linking";
-import * as WebBrowser from "expo-web-browser";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
@@ -9,12 +7,12 @@ import { loginAccount, saveSignup, type SignedInCustomer } from "../data/account
 import { logInAdmin } from "../../../admin/lib/admin-api";
 import { logInPartner } from "../../../partner/lib/partner-api";
 import {
-  getSupabaseClient,
-  getSupabaseConfigurationError,
-} from "../../../shared/supabase";
-import { API_URL } from "../../../shared/api";
+  beginGoogleSignIn,
+  registerGoogleProfile,
+  type GoogleProfile,
+} from "../../../shared/googleAuth";
 
-type AuthMode = "login" | "signup" | "forgot";
+type AuthMode = "login" | "role" | "signup" | "forgot";
 
 export type AuthSuccess =
   | { role: "customer"; customer: SignedInCustomer; token: string }
@@ -25,7 +23,12 @@ type AuthScreenProps = {
   categoryName: string;
   initialMode?: "login" | "signup";
   onBack: () => void;
+  onPartnerSignup: () => void;
   onSuccess: (result: AuthSuccess) => void | Promise<void>;
+  googleRegistration?: GoogleProfile;
+  initialNotice?: string;
+  adminLoginOnly?: boolean;
+  onAdminLogin?: () => void;
 };
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -64,20 +67,33 @@ function isCredentialError(message: string): boolean {
     || normalized.includes("password does not match");
 }
 
-export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuccess }: AuthScreenProps) {
+export function AuthScreen({
+  categoryName,
+  initialMode = "signup",
+  onBack,
+  onPartnerSignup,
+  onSuccess,
+  googleRegistration,
+  initialNotice,
+  adminLoginOnly = false,
+  onAdminLogin,
+}: AuthScreenProps) {
   const { colors } = useTheme();
-  const [mode, setMode] = useState<AuthMode>(initialMode);
-  const [firstName, setFirstName] = useState("");
+  const googleNameParts = (googleRegistration?.name ?? "").trim().split(/\s+/);
+  const [mode, setMode] = useState<AuthMode>(
+    googleRegistration ? "signup" : initialMode === "signup" ? "role" : initialMode,
+  );
+  const [firstName, setFirstName] = useState(googleNameParts[0] ?? "");
   const [secondName, setSecondName] = useState("");
-  const [lastName, setLastName] = useState("");
+  const [lastName, setLastName] = useState(googleNameParts.slice(1).join(" "));
   const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(googleRegistration?.email ?? "");
   const [loginContact, setLoginContact] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resetContact, setResetContact] = useState("");
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(initialNotice ?? "");
   const [passwordGuide, setPasswordGuide] = useState(false);
   const [saving, setSaving] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -91,7 +107,7 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
   }
 
   useEffect(() => {
-    if (mode !== "forgot") {
+    if (mode !== "forgot" && mode !== "role") {
       return;
     }
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -102,6 +118,20 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
     });
     return () => subscription.remove();
   }, [mode]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && googleLoading) {
+        setGoogleLoading(false);
+        setNotice("Google Sign-In was cancelled. You can try again or use another login method.");
+      }
+    };
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
+  }, [googleLoading]);
 
   async function submit() {
     const digits = phone.replace(/\D/g, "");
@@ -121,31 +151,58 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
       setError("Enter a valid email.");
       return;
     }
-    const weak = passwordProblem(password, [firstName, secondName, lastName, email, digits]);
-    if (weak) {
-      setError(weak);
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError("Password and confirm password must match.");
-      return;
+    if (!googleRegistration) {
+      const weak = passwordProblem(password, [firstName, secondName, lastName, email, digits]);
+      if (weak) {
+        setError(weak);
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Password and confirm password must match.");
+        return;
+      }
     }
     setError("");
     setSaving(true);
-    const result = await saveSignup({
-      firstName: firstName.trim(),
-      secondName: secondName.trim(),
-      lastName: lastName.trim(),
-      phone: digits,
-      email: email.trim(),
-      password,
-    });
-    setSaving(false);
-    if ("error" in result) {
-      setError(result.error);
-      return;
+    try {
+      if (googleRegistration) {
+        const result = await registerGoogleProfile(
+          "customer",
+          {
+            firstName: firstName.trim(),
+            secondName: secondName.trim(),
+            lastName: lastName.trim(),
+            phone: digits,
+          },
+        );
+        if (result.role !== "customer") {
+          throw new Error("The selected GroomX role could not be created.");
+        }
+        await completeSignIn({
+          role: "customer",
+          customer: result.customer,
+          token: result.token,
+        });
+        return;
+      }
+      const result = await saveSignup({
+        firstName: firstName.trim(),
+        secondName: secondName.trim(),
+        lastName: lastName.trim(),
+        phone: digits,
+        email: email.trim(),
+        password,
+      });
+      if ("error" in result) {
+        setError(result.error);
+        return;
+      }
+      await completeSignIn({ role: "customer", customer: result.customer, token: result.token });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save your account.");
+    } finally {
+      setSaving(false);
     }
-    await completeSignIn({ role: "customer", customer: result.customer, token: result.token });
   }
 
   async function googleLogin() {
@@ -153,75 +210,10 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
     setNotice("");
     setGoogleLoading(true);
     try {
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        setError(
-          `${getSupabaseConfigurationError()} Restart Expo after updating environment variables; production builds must include them at build time.`,
-        );
-        return;
-      }
-
-      const redirectTo = Linking.createURL("auth/callback");
-      const result = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo,
-          queryParams: { prompt: "select_account" },
-        },
-      });
-      if (result.error) {
-        setError(result.error.message || "Google Sign-In could not be started.");
-        return;
-      }
-      if (!result.data.url) {
-        setError("Google Sign-In did not return an authorization URL.");
-        return;
-      }
-
-      const callback = await WebBrowser.openAuthSessionAsync(result.data.url, redirectTo);
-      if (callback.type === "cancel" || callback.type === "dismiss") {
+      const result = await beginGoogleSignIn();
+      if (result === "cancelled") {
         setNotice("Google Sign-In was cancelled. You can continue with another login method.");
-        return;
       }
-      if (callback.type !== "success" || !callback.url) {
-        setError("Google Sign-In could not be completed.");
-        return;
-      }
-
-      const callbackUrl = new URL(callback.url);
-      const code = callbackUrl.searchParams.get("code");
-      const oauthError = callbackUrl.searchParams.get("error_description") ??
-        callbackUrl.searchParams.get("error");
-      if (oauthError) {
-        setError(oauthError);
-        return;
-      }
-      if (!code) {
-        setError("Google Sign-In returned no authorization code.");
-        return;
-      }
-
-      const exchanged = await supabase.auth.exchangeCodeForSession(code);
-      if (exchanged.error || !exchanged.data.session) {
-        setError(exchanged.error?.message || "Could not establish the Google session.");
-        return;
-      }
-
-      const response = await fetch(`${API_URL.replace(/\/+$/, "")}/auth/google`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ accessToken: exchanged.data.session.access_token }),
-      });
-      const payload = (await response.json()) as {
-        error?: string;
-        customer?: SignedInCustomer;
-        token?: string;
-      };
-      if (!response.ok || !payload.customer || !payload.token) {
-        setError(payload.error || "Google Sign-In could not be linked to a GroomX account.");
-        return;
-      }
-      await completeSignIn({ role: "customer", customer: payload.customer, token: payload.token });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not complete Google Sign-In.");
     } finally {
@@ -234,6 +226,27 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
     const emailValue = loginContact.trim();
     const emailOk = emailPattern.test(emailValue);
     const phoneOk = digits.length >= 10;
+    if (adminLoginOnly) {
+      if (!emailOk) {
+        setError("Enter a valid admin email.");
+        return;
+      }
+      if (!password) {
+        setError("Enter your admin password.");
+        return;
+      }
+      setError("");
+      setSaving(true);
+      try {
+        const result = await logInAdmin({ email: emailValue, password });
+        await completeSignIn({ role: "admin", token: result.token });
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "Could not log in to the admin account.");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     if (!emailValue) {
       setError("Enter your mobile number or email.");
       return;
@@ -316,7 +329,7 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
     return (
       <Screen>
         <BackLink
-          label="Log in"
+          label={adminLoginOnly ? "Admin" : "Log in"}
           onPress={() => {
             setMode("login");
             setError("");
@@ -345,15 +358,75 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
     );
   }
 
+  if (mode === "role") {
+    return (
+      <Screen>
+        <BackLink
+          label="Log in"
+          onPress={() => {
+            setMode("login");
+            setError("");
+            setNotice("");
+          }}
+        />
+        <Text style={[styles.title, { color: colors.text }]}>Join GroomX</Text>
+        <Text style={[styles.subtitle, { color: colors.muted }]}>
+          First, choose how you want to use GroomX.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setMode("signup")}
+          style={[styles.roleOption, { backgroundColor: colors.card, borderColor: colors.line }]}
+        >
+          <MaterialCommunityIcons name="account-outline" size={28} color={colors.accent} />
+          <View style={styles.roleCopy}>
+            <Text style={[styles.roleTitle, { color: colors.text }]}>I’m a customer</Text>
+            <Text style={[styles.roleDescription, { color: colors.muted }]}>
+              Find salons and book services.
+            </Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={24} color={colors.muted} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onPartnerSignup}
+          style={[styles.roleOption, { backgroundColor: colors.card, borderColor: colors.line }]}
+        >
+          <MaterialCommunityIcons name="storefront-outline" size={28} color={colors.accent} />
+          <View style={styles.roleCopy}>
+            <Text style={[styles.roleTitle, { color: colors.text }]}>I’m a salon partner</Text>
+            <Text style={[styles.roleDescription, { color: colors.muted }]}>
+              Register your salon and reach customers.
+            </Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={24} color={colors.muted} />
+        </Pressable>
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
-      <BackLink label="GroomX" onPress={onBack} />
+      <BackLink
+        label={googleRegistration ? "Account type" : signup ? "account type" : adminLoginOnly ? "Admin" : "GroomX"}
+        onPress={googleRegistration ? onBack : signup ? () => setMode("role") : onBack}
+      />
       <Text style={[styles.title, { color: colors.text }]}>
-        {signup ? "Create account" : "Welcome Back"}
+        {googleRegistration
+          ? "Complete customer profile"
+          : signup
+            ? "Create account"
+            : adminLoginOnly
+              ? "Admin login"
+              : "Welcome Back"}
       </Text>
       <Text style={[styles.subtitle, { color: colors.muted }]}>
-        {signup
+        {googleRegistration
+          ? "Add your phone number to finish setting up your customer account."
+          : signup
           ? `Sign up to see ${categoryName} shops.`
+          : adminLoginOnly
+            ? "Sign in with your existing admin credentials."
           : "Log in to continue to GroomX."}
       </Text>
 
@@ -394,11 +467,12 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
           />
           <TextInput
             value={email}
-            onChangeText={setEmail}
+            onChangeText={googleRegistration ? undefined : setEmail}
             placeholder="Email"
             placeholderTextColor={colors.muted}
             autoCapitalize="none"
             keyboardType="email-address"
+            editable={!googleRegistration}
             style={inputStyle}
           />
         </>
@@ -406,7 +480,7 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
         <TextInput
           value={loginContact}
           onChangeText={setLoginContact}
-          placeholder="Email or mobile number"
+          placeholder={adminLoginOnly ? "Admin email" : "Email or mobile number"}
           placeholderTextColor={colors.muted}
           autoCapitalize="none"
           keyboardType="email-address"
@@ -414,27 +488,31 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
         />
       )}
 
-      <TextInput
-        value={password}
-        onChangeText={setPassword}
-        placeholder="Password"
-        placeholderTextColor={colors.muted}
-        secureTextEntry
-        onFocus={() => setPasswordGuide(true)}
-        onBlur={() => setPasswordGuide(false)}
-        style={inputStyle}
-      />
-      {passwordGuide ? (
-        <View style={[styles.banner, { backgroundColor: colors.surface }]}>
-          <Text style={[styles.bannerText, { color: colors.text }]}>
-            {signup
-              ? "8 or more characters, with uppercase, lowercase, a number, and a symbol. Not your name, email, or mobile."
-              : "8 or more characters, with uppercase, lowercase, a number, and a symbol."}
-          </Text>
-        </View>
+      {!googleRegistration ? (
+        <>
+          <TextInput
+            value={password}
+            onChangeText={setPassword}
+            placeholder="Password"
+            placeholderTextColor={colors.muted}
+            secureTextEntry
+            onFocus={() => setPasswordGuide(true)}
+            onBlur={() => setPasswordGuide(false)}
+            style={inputStyle}
+          />
+          {passwordGuide ? (
+            <View style={[styles.banner, { backgroundColor: colors.surface }]}>
+              <Text style={[styles.bannerText, { color: colors.text }]}>
+                {signup
+                  ? "8 or more characters, with uppercase, lowercase, a number, and a symbol. Not your name, email, or mobile."
+                  : "8 or more characters, with uppercase, lowercase, a number, and a symbol."}
+              </Text>
+            </View>
+          ) : null}
+        </>
       ) : null}
 
-      {signup ? (
+      {signup && !googleRegistration ? (
         <TextInput
           value={confirmPassword}
           onChangeText={setConfirmPassword}
@@ -443,7 +521,7 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
           secureTextEntry
           style={inputStyle}
         />
-      ) : (
+      ) : !signup && !adminLoginOnly ? (
         <Pressable
           onPress={() => {
             setMode("forgot");
@@ -454,9 +532,10 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
         >
           <Text style={[styles.switchText, { color: colors.accent }]}>Forgot password?</Text>
         </Pressable>
-      )}
+      ) : null}
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
+      {notice ? <Text style={[styles.notice, { color: colors.muted }]}>{notice}</Text> : null}
 
       <Pressable
         onPress={signup ? () => void submit() : () => void login()}
@@ -464,17 +543,17 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
         style={[styles.button, { backgroundColor: colors.accent, opacity: saving ? 0.7 : 1 }]}
       >
         <Text style={[styles.buttonText, { color: colors.accentText }]}>
-          {saving ? (signup ? "Saving..." : "Checking...") : signup ? "Sign up" : "Log in"}
+          {saving ? (signup ? "Saving..." : "Checking...") : googleRegistration ? "Continue" : signup ? "Sign up" : "Log in"}
         </Text>
       </Pressable>
 
-      <View style={styles.dividerRow}>
+      {!googleRegistration && !adminLoginOnly ? <View style={styles.dividerRow}>
         <View style={[styles.divider, { backgroundColor: colors.line }]} />
         <Text style={[styles.dividerText, { color: colors.muted }]}>or</Text>
         <View style={[styles.divider, { backgroundColor: colors.line }]} />
-      </View>
+      </View> : null}
 
-      <Pressable
+      {!googleRegistration && !adminLoginOnly ? <Pressable
         accessibilityRole="button"
         onPress={() => void googleLogin()}
         disabled={saving || googleLoading}
@@ -491,11 +570,11 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
         <Text style={[styles.googleButtonText, { color: colors.text }]}>
           {googleLoading ? "Connecting to Google..." : "Continue with Google"}
         </Text>
-      </Pressable>
+      </Pressable> : null}
 
-      <Pressable
+      {!googleRegistration && !adminLoginOnly ? <Pressable
         onPress={() => {
-          setMode(signup ? "login" : "signup");
+          setMode(signup ? "login" : "role");
           setError("");
           setNotice("");
         }}
@@ -504,7 +583,12 @@ export function AuthScreen({ categoryName, initialMode = "signup", onBack, onSuc
         <Text style={[styles.switchText, { color: colors.accent }]}>
           {signup ? "Already have an account? Log in" : "New to GroomX? Create an account"}
         </Text>
-      </Pressable>
+      </Pressable> : null}
+      {!googleRegistration && !adminLoginOnly && mode === "login" && onAdminLogin ? (
+        <Pressable onPress={onAdminLogin} style={styles.switch}>
+          <Text style={[styles.switchText, { color: colors.muted }]}>Admin login</Text>
+        </Pressable>
+      ) : null}
     </Screen>
   );
 }
@@ -559,6 +643,28 @@ const styles = StyleSheet.create({
   buttonText: {
     fontSize: 16,
     fontWeight: "700",
+  },
+  roleOption: {
+    minHeight: 82,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginBottom: 12,
+  },
+  roleCopy: {
+    flex: 1,
+  },
+  roleTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+  },
+  roleDescription: {
+    marginTop: 4,
+    fontSize: 14,
   },
   dividerRow: {
     flexDirection: "row",

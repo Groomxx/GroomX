@@ -1,9 +1,13 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { Platform } from "react-native";
+import { createClient, type SupabaseClient, type SupportedStorage } from "@supabase/supabase-js";
+import { deleteSession, getSession, setSession } from "./sessionStorage";
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const supabasePublishableKey =
   process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??
   process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+
+let client: SupabaseClient | null = null;
 
 export function getSupabaseConfigurationError(): string | null {
   if (!supabaseUrl?.trim()) {
@@ -27,11 +31,22 @@ export function getSupabaseClient(): SupabaseClient | null {
   if (getSupabaseConfigurationError()) {
     return null;
   }
-  return createClient(supabaseUrl!.replace(/\/+$/, ""), supabasePublishableKey!.trim(), {
+  if (client) {
+    return client;
+  }
+  const storage: SupportedStorage = {
+    getItem: (key) => getSession(key),
+    setItem: (key, value) => setSession(key, value),
+    removeItem: (key) => deleteSession(key),
+  };
+  client = createClient(supabaseUrl!.replace(/\/+$/, ""), supabasePublishableKey!.trim(), {
     auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
+      flowType: "pkce",
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: Platform.OS === "web",
+      storage,
     },
   });
+  return client;
 }

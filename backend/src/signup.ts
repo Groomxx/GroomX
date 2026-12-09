@@ -35,7 +35,6 @@ function passwordProblem(password: string, personal: string[]): string {
   }
   return "";
 }
-
 function hashPassword(password: string): string {
   const salt = randomBytes(16).toString("hex");
   const hash = scryptSync(password, salt, 64).toString("hex");
@@ -117,42 +116,4 @@ export async function createPartnerUser(
   body: SignupBody,
 ): Promise<{ accountId: string | null; problem: string | null }> {
   return insertAccount(body, "partner_accounts");
-}
-
-export async function createGoogleCustomer(
-  email: string,
-  name: string,
-): Promise<{ accountId: string | null; problem: string | null }> {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const firstName = parts[0]?.slice(0, 100) || "Google";
-  const lastName = parts.slice(1).join(" ").slice(0, 100) || "Customer";
-
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const syntheticPhone = `97${randomBytes(4).readUInt32BE(0).toString().padStart(8, "0").slice(-8)}`;
-    const passwordHash = hashPassword(randomBytes(32).toString("hex"));
-    const { data, error } = await supabase
-      .from("users")
-      .insert({
-        email,
-        phone: syntheticPhone,
-        password_hash: passwordHash,
-        is_verified: true,
-        first_name: firstName,
-        second_name: null,
-        last_name: lastName,
-      })
-      .select("id")
-      .single();
-
-    if (!error) {
-      return { accountId: data.id, problem: null };
-    }
-    if (error.code === "23505") {
-      continue;
-    }
-    console.log(`Google customer insert failed: ${error.code ?? ""} ${error.message}`);
-    return { accountId: null, problem: "Could not create the Google customer account." };
-  }
-
-  return { accountId: null, problem: "Could not create a unique customer phone placeholder." };
 }

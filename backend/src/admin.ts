@@ -446,6 +446,10 @@ export async function approveShopApplication(shopId: string): Promise<boolean> {
     .maybeSingle();
 
   if (error) {
+    console.error("Shop approval Supabase update failed:", {
+      code: error.code,
+      message: error.message,
+    });
     throw new Error(`Could not approve shop application: ${error.message}`);
   }
 
@@ -462,6 +466,10 @@ export async function approvePartnerAccount(partnerId: string): Promise<boolean>
     .maybeSingle();
 
   if (error) {
+    console.error("Partner approval Supabase update failed:", {
+      code: error.code,
+      message: error.message,
+    });
     throw new Error(`Could not approve Partner account: ${error.message}`);
   }
 

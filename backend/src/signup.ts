@@ -81,6 +81,24 @@ async function insertAccount(
   }
 
   const values = prepared.values;
+  const { data: authData, error: authError } = await supabase.auth.admin.createUser({
+    email: values.email,
+    password: values.password,
+    email_confirm: false,
+    user_metadata: {
+      groomx_role: table === "users" ? "customer" : "partner",
+      first_name: values.firstName,
+      last_name: values.lastName,
+    },
+  });
+  if (authError || !authData.user) {
+    if (authError?.code === "email_exists" || authError?.status === 422) {
+      return { accountId: null, problem: "An account with this email or mobile number already exists." };
+    }
+    console.error(`Supabase Auth account creation failed: ${authError?.code ?? ""} ${authError?.message ?? ""}`);
+    return { accountId: null, problem: "Could not create the authentication account. Please try again." };
+  }
+
   const { data, error } = await supabase
     .from(table)
     .insert({
@@ -91,11 +109,14 @@ async function insertAccount(
       first_name: values.firstName,
       second_name: values.secondName.length > 0 ? values.secondName : null,
       last_name: values.lastName,
+      supabase_auth_user_id: authData.user.id,
+      google_linked_at: null,
     })
     .select("id")
     .single();
 
   if (error) {
+    await supabase.auth.admin.deleteUser(authData.user.id);
     if (error.code === "23505") {
       return { accountId: null, problem: "An account with this email or mobile number already exists." };
     }

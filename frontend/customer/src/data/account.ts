@@ -1,4 +1,5 @@
 import { API_URL } from "../../../shared/api";
+import { getSupabaseClient } from "../../../shared/supabase";
 
 export { API_URL };
 
@@ -70,6 +71,15 @@ export async function loginAccount(input: {
     if (!response.ok || !payload.customer || !payload.token) {
       return { error: payload.error ?? "Could not log in." };
     }
+    if (payload.customer.email) {
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        await supabase.auth.signInWithPassword({
+          email: payload.customer.email,
+          password: input.password,
+        });
+      }
+    }
     return { customer: payload.customer, token: payload.token };
   } catch {
     return { error: "The server is not running. In the backend folder, run npm start and leave it open." };
@@ -90,6 +100,13 @@ export async function saveSignup(input: SignupInput): Promise<CustomerSession | 
     };
     if (!response.ok || !payload.customer || !payload.token) {
       return { error: payload.error ?? "Could not save the account." };
+    }
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      await supabase.auth.signInWithPassword({
+        email: payload.customer.email,
+        password: input.password,
+      });
     }
     return { customer: payload.customer, token: payload.token };
   } catch {

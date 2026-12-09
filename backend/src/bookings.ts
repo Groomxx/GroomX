@@ -455,7 +455,8 @@ export async function createBooking(
   if (availability.totalPrice < 1) {
     throw new BookingError("The service total must be greater than zero to collect the platform fee.");
   }
-  const platformFeePaise = availability.totalPrice * 30;
+  const totalPricePaise = availability.totalPrice * 100;
+  const platformFeePaise = Math.round((totalPricePaise * 30) / 100);
   if (platformFeePaise < 100) {
     throw new BookingError("The 30% platform fee must be at least ₹1 to process payment.");
   }

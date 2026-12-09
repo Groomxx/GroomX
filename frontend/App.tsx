@@ -114,7 +114,11 @@ function AppRoot() {
         try {
           const value = JSON.parse(saved) as { customer: SignedInCustomer; token: string };
           if (active && value.customer && value.token) {
-            await getCustomerAccountProfile(value.token);
+            try {
+              await getCustomerAccountProfile(value.token);
+            } catch {
+              // A temporary API failure must not invalidate a valid saved session.
+            }
             if (active) {
               setSignedIn(true);
               setCustomer(value.customer);

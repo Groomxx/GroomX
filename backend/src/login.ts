@@ -26,13 +26,47 @@ export type CustomerAccountProfile = {
 };
 
 type AccountRow = {
+  id: string;
   first_name: string | null;
   second_name: string | null;
   last_name: string | null;
   email: string;
   phone: string;
   password_hash: string;
+  supabase_auth_user_id: string | null;
 };
+
+async function ensureSupabaseAuthAccount(
+  table: "users" | "partner_accounts",
+  row: AccountRow,
+  password: string,
+): Promise<boolean> {
+  if (!row.supabase_auth_user_id) {
+    const { data, error } = await supabase.auth.admin.createUser({
+      email: row.email,
+      password,
+      email_confirm: false,
+      user_metadata: {
+        groomx_role: table === "users" ? "customer" : "partner",
+      },
+    });
+    if (error || !data.user) {
+      return false;
+    }
+    const { error: linkError } = await supabase
+      .from(table)
+      .update({
+        supabase_auth_user_id: data.user.id,
+      })
+      .eq("id", row.id)
+      .is("supabase_auth_user_id", null);
+    if (linkError) {
+      await supabase.auth.admin.deleteUser(data.user.id);
+      return false;
+    }
+  }
+  return true;
+}
 
 export function passwordMatches(password: string, stored: string): boolean {
   const [salt, hash] = stored.split(":");
@@ -86,7 +120,7 @@ export async function findPartner(body: LoginBody): Promise<
 
   let query = supabase
     .from("partner_accounts")
-    .select("id, first_name, second_name, last_name, email, phone, password_hash");
+    .select("id, first_name, second_name, last_name, email, phone, password_hash, supabase_auth_user_id");
   query = email ? query.eq("email", email) : query.eq("phone", phone);
 
   const { data, error } = await query.maybeSingle();
@@ -99,6 +133,16 @@ export async function findPartner(body: LoginBody): Promise<
   }
 
   const row = data as AccountRow & { id: string };
+  if (!await ensureSupabaseAuthAccount("partner_accounts", row, password)) {
+    return { error: "This partner account could not be linked to secure authentication." };
+  }
+  const authResult = await supabase.auth.signInWithPassword({
+    email: row.email,
+    password,
+  });
+  if (authResult.error || !authResult.data.session) {
+    return { error: "The partner email, mobile number, or password is not correct." };
+  }
   return {
     partner: {
       name: displayName(row) || "Partner",
@@ -165,7 +209,7 @@ export async function findCustomer(body: LoginBody): Promise<
 
   let query = supabase
     .from("users")
-    .select("id, first_name, second_name, last_name, email, phone, password_hash");
+    .select("id, first_name, second_name, last_name, email, phone, password_hash, supabase_auth_user_id");
   query = email ? query.eq("email", email) : query.eq("phone", phone);
   const { data, error } = await query.maybeSingle();
   if (error) {
@@ -178,6 +222,16 @@ export async function findCustomer(body: LoginBody): Promise<
   }
   if (!passwordMatches(password, row.password_hash)) {
     return { error: "That password does not match this account." };
+  }
+  if (!await ensureSupabaseAuthAccount("users", row, password)) {
+    return { error: "This customer account could not be linked to secure authentication." };
+  }
+  const authResult = await supabase.auth.signInWithPassword({
+    email: row.email,
+    password,
+  });
+  if (authResult.error || !authResult.data.session) {
+    return { error: "Your account password could not be verified securely. Please reset or try again." };
   }
   return {
     customer: {

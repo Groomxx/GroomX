@@ -328,6 +328,21 @@ export function SlotsScreen({
       </View>
 
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Payment</Text>
+      {heldSlot ? (
+        <View style={[styles.confirmPanel, { backgroundColor: colors.card }]}>
+          <Text style={[styles.confirmedTitle, { color: colors.text }]}>Payment breakdown</Text>
+          <Text style={[styles.note, { color: colors.muted }]}>Service price: {formatRupees(totalPrice)}</Text>
+          <Text style={[styles.note, { color: colors.muted }]}>
+            GroomX booking fee (30%): {formatRupees(Math.round(totalPrice * 30) / 100)}
+          </Text>
+          <Text style={[styles.note, { color: colors.muted }]}>
+            Pay directly to salon (70%): {formatRupees(totalPrice - Math.round(totalPrice * 30) / 100)}
+          </Text>
+          <Text style={[styles.confirmedTitle, { color: colors.accent }]}>
+            Amount payable now: {formatRupees(Math.round(totalPrice * 30) / 100)}
+          </Text>
+        </View>
+      ) : null}
       <Text style={[styles.note, { color: colors.muted }]}>
         Razorpay will show the exact payable amount. The shop then has 3 minutes to approve chair availability.
       </Text>

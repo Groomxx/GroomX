@@ -142,7 +142,7 @@ async function postGoogleAuth<T>(path: string, body: Record<string, string | und
   });
   if (response.status === 404) {
     throw new Error(
-      "The configured backend does not yet support Google Sign-In. Your Google session is saved; retry after the backend is updated.",
+      "Google Sign-In is temporarily unavailable. Please use email or mobile login.",
     );
   }
   const payload = (await response.json()) as T & { error?: string };

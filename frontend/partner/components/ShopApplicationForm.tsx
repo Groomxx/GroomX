@@ -188,7 +188,6 @@ export function ShopApplicationForm({
           );
         })}
       </View>
-      <TextInput value={shop.phone} onChangeText={(value) => updateField("phone", value)} placeholder="Shop mobile number" keyboardType="phone-pad" style={inputStyle} />
       <TextInput value={shop.address} onChangeText={(value) => updateField("address", value)} placeholder="Street address" style={inputStyle} />
       <TextInput value={shop.area} onChangeText={(value) => updateField("area", value)} placeholder="Area / locality" style={inputStyle} />
       <TextInput value={shop.city} onChangeText={(value) => updateField("city", value)} placeholder="City" style={inputStyle} />

@@ -1,4 +1,5 @@
 import { API_URL } from "../../shared/api";
+import { getSupabaseClient } from "../../shared/supabase";
 
 export type ServiceAudience = "men" | "women" | "children";
 
@@ -243,7 +244,13 @@ async function request<T>(
 }
 
 export function signUpPartner(input: PartnerAccountInput): Promise<AccountResponse> {
-  return request<AccountResponse>("/partner/signup", undefined, input);
+  return request<AccountResponse>("/partner/signup", undefined, input).then(async (result) => {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      await supabase.auth.signInWithPassword({ email: result.partner.email, password: input.password });
+    }
+    return result;
+  });
 }
 
 export function logInPartner(input: {
@@ -251,7 +258,13 @@ export function logInPartner(input: {
   phone?: string;
   password: string;
 }): Promise<AccountResponse> {
-  return request<AccountResponse>("/partner/login", undefined, input);
+  return request<AccountResponse>("/partner/login", undefined, input).then(async (result) => {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      await supabase.auth.signInWithPassword({ email: result.partner.email, password: input.password });
+    }
+    return result;
+  });
 }
 
 export function submitShopApplication(

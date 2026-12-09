@@ -262,6 +262,7 @@ export default function PartnerHomeScreen({
     try {
       const result = await submitShopApplication(token, {
         ...shop,
+        phone,
         termsAccepted: true,
         termsVersion: PARTNER_TERMS_VERSION,
       });
@@ -446,7 +447,7 @@ export default function PartnerHomeScreen({
       description: "Create another shop application",
       icon: "plus-circle-outline" as const,
       onPress: () => {
-        setShop(createEmptyShop());
+        setShop({ ...createEmptyShop(), phone });
         setTermsAccepted(false);
         setMode("application");
       },

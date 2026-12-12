@@ -440,7 +440,7 @@ function HomeFeed({
 
       {shownHighlights.length === 0 ? null : (
         <>
-          <Text style={styles.section}>Highlights</Text>
+          <Text style={styles.section}>Highlights💕😊</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             {shownHighlights.map((clip) => (
               <HighlightCard

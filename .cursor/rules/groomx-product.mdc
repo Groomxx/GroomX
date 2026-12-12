@@ -1,4 +1,4 @@
----
+npx eas-cli@latest build --platform android --profile preview---
 description: GroomX product, architecture, workflow, and build notes
 alwaysApply: true
 ---

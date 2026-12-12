@@ -12,6 +12,14 @@
       },
       "channel": "preview"
     },
+    "preview-apk": {
+      "distribution": "internal",
+      "environment": "production",
+      "android": {
+        "buildType": "apk"
+      },
+      "channel": "preview"
+    },
     "production": {
       "environment": "production",
       "android": {

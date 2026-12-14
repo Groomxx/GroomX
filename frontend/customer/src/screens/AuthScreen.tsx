@@ -124,7 +124,11 @@ export function AuthScreen({
   }, [mode]);
 
   useEffect(() => {
-    if (typeof window === "undefined") {
+    if (
+      typeof window === "undefined"
+      || typeof window.addEventListener !== "function"
+      || typeof window.removeEventListener !== "function"
+    ) {
       return;
     }
     const handlePageShow = (event: PageTransitionEvent) => {

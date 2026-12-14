@@ -275,7 +275,7 @@ export function DiscoverScreen({
                     <Text style={styles.aboutEyebrow}>ABOUT US</Text>
                     <Text style={styles.aboutTitle}>About GroomX</Text>
                     <Text style={styles.aboutText}>
-                      Discover a better way to find and book your next salon visit.
+                      Discover a better way to find and book your next salon visit.😊.
                     </Text>
                   </View>
                 </View>
@@ -440,7 +440,7 @@ function HomeFeed({
 
       {shownHighlights.length === 0 ? null : (
         <>
-          <Text style={styles.section}>Highlights💕😊</Text>
+          <Text style={styles.section}>Featured Highlights</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             {shownHighlights.map((clip) => (
               <HighlightCard

@@ -83,9 +83,8 @@ by the Android build.
 
 ## Expo Updates
 
-The preview and production EAS builds use separate update channels. Updates are
-checked and downloaded when the app starts; a downloaded update is applied on a
-subsequent normal app launch, not by forcing a reload during an active session.
+The preview and production EAS builds use separate update channels. At startup,
+the app checks for a compatible update, downloads it, and reloads to apply it.
 The embedded app bundle remains available if an update cannot be loaded.
 
 Build and install an internal Android preview before publishing preview updates:
@@ -96,8 +95,8 @@ npx eas-cli@latest update --channel preview --environment preview --message "Des
 ```
 
 Test the installed preview APK on a physical Android device: open the app with
-network access, then fully close and reopen it to load the downloaded update.
-The EAS `preview` environment must have the intended `EXPO_PUBLIC_API_URL`.
+network access and wait for an available update to download and apply. The EAS
+`preview` environment must have the intended `EXPO_PUBLIC_API_URL`.
 
 For production, build and submit the OTA-enabled AAB to Google Play first:
 

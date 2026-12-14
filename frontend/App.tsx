@@ -96,6 +96,9 @@ function AppRoot() {
         const result = await Updates.checkForUpdateAsync();
         if (active && result.isAvailable) {
           await Updates.fetchUpdateAsync();
+          if (active) {
+            await Updates.reloadAsync();
+          }
         }
       } catch (error) {
         console.warn("Could not check for or download an app update.", error);

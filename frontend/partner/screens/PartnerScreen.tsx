@@ -21,6 +21,7 @@ import { dummyReviewsForShop } from "../lib/dummy-reviews";
 import { useTheme, type AppColors } from "../../customer/src/ui/theme";
 import {
   beginGoogleSignIn,
+  GOOGLE_INTENDED_ROLE_KEY,
   type GoogleProfile,
 } from "../../shared/googleAuth";
 import {
@@ -355,11 +356,14 @@ export default function PartnerHomeScreen({
     setNotice("");
     setGoogleLoading(true);
     try {
+      await setSession(GOOGLE_INTENDED_ROLE_KEY, "partner");
       const result = await beginGoogleSignIn();
       if (result === "cancelled") {
+        await deleteSession(GOOGLE_INTENDED_ROLE_KEY);
         setNotice("Google Sign-In was cancelled.");
       }
     } catch (reason) {
+      await deleteSession(GOOGLE_INTENDED_ROLE_KEY);
       setError(reason instanceof Error ? reason.message : "Could not complete Google Sign-In.");
     } finally {
       setGoogleLoading(false);

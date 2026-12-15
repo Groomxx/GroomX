@@ -4,6 +4,8 @@ import * as WebBrowser from "expo-web-browser";
 import { API_URL } from "./api";
 import { getSupabaseClient } from "./supabase";
 
+export const GOOGLE_INTENDED_ROLE_KEY = "groomx-google-intended-role";
+
 export type GoogleProfile = {
   email: string;
   name: string;
@@ -91,8 +93,14 @@ export async function beginGoogleSignIn(): Promise<"redirecting" | "cancelled"> 
   return "redirecting";
 }
 
-export async function resolveGoogleAccount(accessToken: string): Promise<GoogleResolution> {
-  return postGoogleAuth<GoogleResolution>("/auth/google/resolve", { accessToken });
+export async function resolveGoogleAccount(
+  accessToken: string,
+  intendedRole?: "partner",
+): Promise<GoogleResolution> {
+  return postGoogleAuth<GoogleResolution>("/auth/google/resolve", {
+    accessToken,
+    intendedRole,
+  });
 }
 
 export async function persistGoogleOnboardingRole(

@@ -31,6 +31,7 @@ import {
   getSupabaseConfigurationError,
 } from "./shared/supabase";
 import {
+  GOOGLE_INTENDED_ROLE_KEY,
   persistGoogleOnboardingRole,
   resolveGoogleAccount,
   type GoogleProfile,
@@ -178,6 +179,22 @@ function AppRoot() {
         }
         return;
       }
+      let pendingIntendedRole: string | null = null;
+      try {
+        pendingIntendedRole = await getSession(GOOGLE_INTENDED_ROLE_KEY);
+      } catch (reason) {
+        if (active) {
+          setGoogleAuthError(reason instanceof Error ? reason.message : "Could not restore Google Sign-In.");
+          setPartnerOpen(false);
+          setLoginOpen(true);
+          setGoogleResolving(false);
+        }
+        return;
+      }
+      if (pendingIntendedRole === "partner") {
+        handledGoogleUserId.current = "";
+        await deleteSession(GOOGLE_INTENDED_ROLE_KEY);
+      }
       if (resolving || handledGoogleUserId.current === session.user.id) {
         return;
       }
@@ -186,7 +203,10 @@ function AppRoot() {
       setGoogleResolving(true);
       setGoogleAuthError("");
       try {
-        const result = await resolveGoogleAccount(session.access_token);
+        const result = await resolveGoogleAccount(
+          session.access_token,
+          pendingIntendedRole === "partner" ? "partner" : undefined,
+        );
         if (!active) {
           return;
         }

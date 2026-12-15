@@ -207,7 +207,23 @@ async function resolvePartnerProfile(row: ProfileRow): Promise<GoogleResolution>
       };
 }
 
-export async function resolveGoogleAccount(accessToken: string): Promise<GoogleResolution> {
+async function setGoogleOnboardingRole(
+  userId: string,
+  role: "partner",
+  currentMetadata: Record<string, unknown>,
+): Promise<void> {
+  const { error } = await supabase.auth.admin.updateUserById(userId, {
+    user_metadata: { ...currentMetadata, groomx_onboarding_role: role },
+  });
+  if (error) {
+    throw new Error("Could not preserve your Partner registration intent.");
+  }
+}
+
+export async function resolveGoogleAccount(
+  accessToken: string,
+  intendedRole?: "partner",
+): Promise<GoogleResolution> {
   const user = await getVerifiedGoogleUser(accessToken);
   if (await isAdminEmail(user.email)) {
     return {
@@ -232,9 +248,19 @@ export async function resolveGoogleAccount(accessToken: string): Promise<GoogleR
     };
   }
   if (customer.data) {
+    if (intendedRole === "partner") {
+      return {
+        status: "account_conflict",
+        error: "This Google account is already registered as a customer. Log in with the customer account instead.",
+        credentialOnly: false,
+      };
+    }
     return customerResponse(customer.data as ProfileRow);
   }
   if (partner.data) {
+    if (intendedRole === "partner") {
+      await setGoogleOnboardingRole(user.id, "partner", user.user_metadata);
+    }
     return resolvePartnerProfile(partner.data as ProfileRow);
   }
 
@@ -253,6 +279,13 @@ export async function resolveGoogleAccount(accessToken: string): Promise<GoogleR
     };
   }
   if (customerByEmail.data) {
+    if (intendedRole === "partner") {
+      return {
+        status: "account_conflict",
+        error: "This email is already registered as a customer. Log in with the customer account instead.",
+        credentialOnly: false,
+      };
+    }
     const linked = await linkExistingProfile("users", customerByEmail.data as ProfileRow, user.id);
     if (!linked) {
       return {
@@ -272,9 +305,15 @@ export async function resolveGoogleAccount(accessToken: string): Promise<GoogleR
         credentialOnly: false,
       };
     }
+    if (intendedRole === "partner") {
+      await setGoogleOnboardingRole(user.id, "partner", user.user_metadata);
+    }
     return resolvePartnerProfile(linked);
   }
 
+  if (intendedRole === "partner") {
+    await setGoogleOnboardingRole(user.id, "partner", user.user_metadata);
+  }
   const picture = user.user_metadata.picture ?? user.user_metadata.avatar_url;
   return {
     status: "onboarding_required",
@@ -284,10 +323,11 @@ export async function resolveGoogleAccount(accessToken: string): Promise<GoogleR
       avatarUrl: typeof picture === "string" ? picture : null,
     },
     role:
-      user.user_metadata.groomx_onboarding_role === "customer" ||
+      intendedRole ??
+      (user.user_metadata.groomx_onboarding_role === "customer" ||
       user.user_metadata.groomx_onboarding_role === "partner"
         ? user.user_metadata.groomx_onboarding_role
-        : null,
+        : null),
   };
 }
 
@@ -412,6 +452,9 @@ export async function submitGooglePartnerShop(
   let partner = partnerById.data as ProfileRow | null;
   let createdPartner = false;
   if (!partner) {
+    if (user.user_metadata.groomx_onboarding_role !== "partner") {
+      throw new Error("Partner registration intent could not be verified. Start from Become a Partner.");
+    }
     const [customerByEmail, partnerByEmail] = await Promise.all([
       getProfileByEmail("users", user.email),
       getProfileByEmail("partner_accounts", user.email),

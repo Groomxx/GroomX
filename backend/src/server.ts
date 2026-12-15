@@ -279,14 +279,17 @@ async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<v
 }
 
 async function handleGoogleResolve(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const body = await readBody(req, res, (value): value is { accessToken: string } =>
-    isRecord(value) && typeof value.accessToken === "string" && value.accessToken.length > 0,
+  const body = await readBody(req, res, (value): value is { accessToken: string; intendedRole?: "partner" } =>
+    isRecord(value) &&
+    typeof value.accessToken === "string" &&
+    value.accessToken.length > 0 &&
+    (value.intendedRole === undefined || value.intendedRole === "partner"),
   );
   if (!body) {
     return;
   }
   try {
-    send(res, 200, await resolveGoogleAccount(body.accessToken));
+    send(res, 200, await resolveGoogleAccount(body.accessToken, body.intendedRole));
   } catch (error) {
     send(res, 403, {
       error: error instanceof Error ? error.message : "Google authentication could not be verified.",

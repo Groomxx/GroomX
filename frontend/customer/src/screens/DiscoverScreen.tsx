@@ -438,23 +438,6 @@ function HomeFeed({
         <Text style={[styles.empty, { color: colors.muted }]}>Nothing matches that search.</Text>
       ) : null}
 
-      {shownHighlights.length === 0 ? null : (
-        <>
-          <Text style={styles.section}>Highlighted videos for you</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            {shownHighlights.map((clip) => (
-              <HighlightCard
-                key={clip.id}
-                title={clip.title}
-                seconds={clip.seconds}
-                video={clip.video}
-                onPress={() => onPlayHighlight(clip.video)}
-              />
-            ))}
-          </ScrollView>
-        </>
-      )}
-
       {shownCategories.length === 0 ? null : (
         <>
           <View style={styles.sectionHead}>
@@ -473,6 +456,23 @@ function HomeFeed({
               </Pressable>
             ))}
           </View>
+        </>
+      )}
+
+      {shownHighlights.length === 0 ? null : (
+        <>
+          <Text style={styles.section}>Highlighted videos for you</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {shownHighlights.map((clip) => (
+              <HighlightCard
+                key={clip.id}
+                title={clip.title}
+                seconds={clip.seconds}
+                video={clip.video}
+                onPress={() => onPlayHighlight(clip.video)}
+              />
+            ))}
+          </ScrollView>
         </>
       )}
 

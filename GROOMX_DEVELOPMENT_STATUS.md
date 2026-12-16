@@ -58,6 +58,89 @@ The following completed areas were left unchanged:
 | 4 | Customer Profile Photo Upload | Implemented locally; Android verification remains |
 | 5 | Password Reset and Google Account Password | Implemented locally; Supabase redirect configuration and manual verification remain |
 
+## Customer dashboard Realtime and Android release readiness
+
+### Root cause
+
+The primary customer-dashboard crash was caused by the Realtime notification subscription
+lifecycle. `subscribeGroomXNotifications()` acquired a Supabase channel by name from multiple
+mounted callers (landing-page activity and the customer/partner dashboard). Supabase can reuse
+the same channel object for a repeated channel name. A later caller then registered a
+`postgres_changes` callback after that channel had already entered the subscribed state, causing
+`cannot add postgres_changes callbacks after subscribe()`.
+
+The existing `getCustomerNotifications()` API fetch remained independent and the dashboard
+loading flags already used `finally`; the fix is focused on subscription ownership and React
+remount safety rather than notification-schema or Storage changes.
+
+### Fix implemented
+
+- `frontend/shared/notifications.ts` now keeps one module-level subscription entry per
+  `groomx-notifications-<recipientUserId>` channel.
+- One `postgres_changes` callback is registered once, before the channel is subscribed.
+- Additional customer or partner components share the existing channel and receive updates through
+  a subscriber set instead of registering new channel callbacks.
+- Each caller receives an unsubscribe function that removes only its subscriber.
+- The channel is removed after a short grace period once the final subscriber is gone, preventing
+  Strict Mode/remount cleanup and immediate remount navigation from racing.
+- Channel status is handled for `SUBSCRIBED`, `CHANNEL_ERROR`, `TIMED_OUT`, and `CLOSED`.
+  Realtime failures are warnings; notification data continues to load through the existing API.
+- `frontend/customer/src/screens/AccountScreen.tsx` now refreshes booking, profile, and
+  notification data independently and provides retry actions for failed requests.
+  Realtime subscription does not block dashboard rendering.
+
+Changed files:
+
+- `frontend/shared/notifications.ts`
+- `frontend/customer/src/screens/AccountScreen.tsx`
+- `GROOMX_DEVELOPMENT_STATUS.md`
+
+No notification-table schema, notification record, Storage object, customer/partner/admin data,
+backend route, authentication, or existing customer profile-photo implementation was changed.
+
+### Verification status
+
+Passed locally:
+
+- Frontend ESLint passed.
+- Frontend `npx tsc --noEmit` passed.
+- `git diff --check` passed.
+
+Not yet passed: live Supabase `SUBSCRIBED` status, repeated dashboard navigation, 30-second
+dashboard stability, controlled Realtime failure fallback, customer/partner unread notification
+behavior, customer and partner login/logout regression, and Android installation testing. These
+require a running app and authenticated test accounts.
+
+The previously reported customer profile photo HTTP 200 behavior is retained. No profile-photo
+retrieval or upload code was changed in this fix. Live re-verification remains manual.
+
+### APK and AAB configuration
+
+Android package: `com.groomx.app`
+Current app version: `1.0.3`
+Current Android `versionCode`: `7`
+
+`frontend/eas.json` currently defines:
+
+- `preview`: `distribution: internal`, `buildType: apk`
+- `preview-apk`: `distribution: internal`, `environment: production`, `buildType: apk`
+- `production`: `buildType: app-bundle`
+
+The production environment API and Supabase values are configured in
+`frontend/.env.production`; the API is set to the deployed Render URL, not localhost.
+No remote EAS build was started and no secrets were added to source.
+
+Commands:
+
+```bash
+cd frontend
+npx eas-cli build --platform android --profile preview
+npx eas-cli build --platform android --profile production
+```
+
+The preview profile creates an installable APK. The production profile creates an AAB for Google
+Play Console. The existing app version and versionCode were not changed.
+
 ## Priority 2: generic user-facing error handling
 
 The shared frontend API helper in `frontend/shared/api.ts` maps network, HTTP, malformed-response,

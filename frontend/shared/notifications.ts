@@ -3,6 +3,7 @@ import * as Notifications from "expo-notifications";
 import Constants from "expo-constants";
 import { apiRequest } from "./api";
 import { getSupabaseClient } from "./supabase";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -26,27 +27,82 @@ export type GroomXNotification = {
   expiresAt: string | null;
 };
 
+type NotificationSubscription = {
+  channel: RealtimeChannel;
+  subscribers: Set<() => void>;
+  cleanupTimer: ReturnType<typeof setTimeout> | null;
+};
+
+const notificationSubscriptions = new Map<string, NotificationSubscription>();
+
 export function subscribeGroomXNotifications(
   recipientUserId: string,
   onChange: () => void,
 ): () => void {
   const supabase = getSupabaseClient();
   if (!supabase) return () => undefined;
-  const channel = supabase
-    .channel(`groomx-notifications-${recipientUserId}`)
-    .on(
-      "postgres_changes",
-      {
-        event: "*",
-        schema: "public",
-        table: "notifications",
-        filter: `recipient_user_id=eq.${recipientUserId}`,
-      },
-      onChange,
-    )
-    .subscribe();
+  const channelName = `groomx-notifications-${recipientUserId}`;
+  let subscription = notificationSubscriptions.get(channelName);
+
+  if (!subscription) {
+    const channel = supabase.channel(channelName);
+    subscription = {
+      channel,
+      subscribers: new Set(),
+      cleanupTimer: null,
+    };
+    notificationSubscriptions.set(channelName, subscription);
+
+    channel
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "notifications",
+          filter: `recipient_user_id=eq.${recipientUserId}`,
+        },
+        () => {
+          subscription?.subscribers.forEach((subscriber) => subscriber());
+        },
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          console.warn("GroomX notification realtime channel unavailable.", {
+            channel: channelName,
+            status,
+          });
+        } else if (status === "CLOSED") {
+          console.warn("GroomX notification realtime channel closed.", {
+            channel: channelName,
+          });
+        }
+      });
+  }
+
+  if (subscription.cleanupTimer) {
+    clearTimeout(subscription.cleanupTimer);
+    subscription.cleanupTimer = null;
+  }
+  subscription.subscribers.add(onChange);
+  let released = false;
+
   return () => {
-    void supabase.removeChannel(channel);
+    if (released) return;
+    released = true;
+    subscription?.subscribers.delete(onChange);
+    if (!subscription || subscription.subscribers.size > 0) return;
+
+    subscription.cleanupTimer = setTimeout(() => {
+      if (subscription?.subscribers.size !== 0) return;
+      notificationSubscriptions.delete(channelName);
+      void supabase.removeChannel(subscription.channel).catch((reason: unknown) => {
+        console.warn("Could not clean up the GroomX notification realtime channel.", {
+          channel: channelName,
+          errorName: reason instanceof Error ? reason.name : "unknown",
+        });
+      });
+    }, 100);
   };
 }
 

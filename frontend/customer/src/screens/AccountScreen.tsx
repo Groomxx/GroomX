@@ -110,9 +110,18 @@ export function AccountScreen({
   const [notificationsError, setNotificationsError] = useState("");
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
   const [dismissedInitialBookingId, setDismissedInitialBookingId] = useState<string | null>(null);
+  const [dashboardRetryKey, setDashboardRetryKey] = useState(0);
   const activeInitialBookingId = initialBookingId && initialBookingId !== dismissedInitialBookingId
     ? initialBookingId
     : null;
+  function retryDashboard() {
+    setLoading(true);
+    setProfileLoading(true);
+    setError("");
+    setProfileError("");
+    setNotificationsError("");
+    setDashboardRetryKey((current) => current + 1);
+  }
 
   useEffect(() => {
     let active = true;
@@ -135,7 +144,7 @@ export function AccountScreen({
     return () => {
       active = false;
     };
-  }, [customerToken]);
+  }, [customerToken, dashboardRetryKey]);
 
   useEffect(() => {
     let active = true;
@@ -172,7 +181,7 @@ export function AccountScreen({
     return () => {
       active = false;
     };
-  }, [customerToken]);
+  }, [customerToken, dashboardRetryKey]);
 
   useEffect(() => {
     let active = true;
@@ -197,7 +206,7 @@ export function AccountScreen({
       active = false;
       unsubscribe();
     };
-  }, [customerToken, accountProfile?.id]);
+  }, [customerToken, accountProfile?.id, dashboardRetryKey]);
 
   const activeCount = bookings.filter((booking) => (
     ["pending_payment", "pending_approval", "confirmed"].includes(booking.status)
@@ -393,6 +402,15 @@ export function AccountScreen({
             <Text style={styles.bookingCount}>{bookings.length}</Text>
           </View>
           {error ? <Text style={styles.error}>{error}</Text> : null}
+          {error ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={retryDashboard}
+              style={styles.profileAction}
+            >
+              <Text style={styles.profileActionText}>Retry</Text>
+            </Pressable>
+          ) : null}
           {loading ? <ActivityIndicator color={colors.accent} /> : null}
           {bookings.length === 0 && !error && !loading ? (
             <View style={styles.emptyCard}>
@@ -532,7 +550,18 @@ export function AccountScreen({
           {notificationsOpen ? (
             <View style={styles.profileCard}>
               <Text style={styles.detailLabel}>Notifications</Text>
-              {notificationsError ? <Text style={styles.error}>{notificationsError}</Text> : null}
+              {notificationsError ? (
+                <>
+                  <Text style={styles.error}>{notificationsError}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={retryDashboard}
+                    style={styles.profileAction}
+                  >
+                    <Text style={styles.profileActionText}>Retry notifications</Text>
+                  </Pressable>
+                </>
+              ) : null}
               {notifications.length === 0 ? (
                 <Text style={styles.profileNote}>No notifications yet.</Text>
               ) : notifications.slice(0, 20).map((item) => (
@@ -661,7 +690,18 @@ export function AccountScreen({
                 </Pressable>
               )}
             </View>
-            {profileError ? <Text style={styles.error}>{profileError}</Text> : null}
+            {profileError ? (
+              <>
+                <Text style={styles.error}>{profileError}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={retryDashboard}
+                  style={styles.profileAction}
+                >
+                  <Text style={styles.profileActionText}>Retry account details</Text>
+                </Pressable>
+              </>
+            ) : null}
             {!editingProfile && photoError ? <Text style={styles.error}>{photoError}</Text> : null}
             {editingProfile ? (
               <View style={styles.profileForm}>
@@ -746,6 +786,15 @@ export function AccountScreen({
           </Pressable>
 
           {error ? <Text style={styles.error}>{error}</Text> : null}
+          {error ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={retryDashboard}
+              style={styles.profileAction}
+            >
+              <Text style={styles.profileActionText}>Retry dashboard data</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             onPress={onLogout}

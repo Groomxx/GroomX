@@ -1,5 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { supabase } from "./supabase.ts";
+import {
+  getIstDateTime,
+  getOperatingWindowForDay,
+  getRemainingCapacityForSlot,
+  getSlotStartMinutes,
+  weekdays,
+} from "./bookingTiming.ts";
 
 export type BookingPaymentMethod = "pay_at_shop" | "razorpay";
 export type BookingStatus =
@@ -103,8 +110,6 @@ export class BookingError extends Error {
   }
 }
 
-const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const slotStepMinutes = 15;
 const paymentHoldSeconds = 20 * 60;
 const approvalWaitSeconds = 3 * 60;
 
@@ -206,22 +211,6 @@ function labelTime(date: Date): string {
   }).format(date);
 }
 
-function getIstDateTime(date: string, minutesAfterMidnight: number): Date {
-  const hours = Math.floor(minutesAfterMidnight / 60);
-  const minutes = minutesAfterMidnight % 60;
-  return new Date(
-    `${date}T${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:00+05:30`,
-  );
-}
-
-function toMinutes(value: string | null): number | null {
-  if (!value || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
-    return null;
-  }
-  const [hours, minutes] = value.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
 export async function getAvailability(
   shopId: string,
   dateValue: string,
@@ -233,12 +222,11 @@ export async function getAvailability(
   const totalMinutes = services.reduce((total, service) => total + service.minutes, 0);
   const totalPrice = services.reduce((total, service) => total + service.price, 0);
   const dayName = weekdays[day.getUTCDay()];
-  const openingHours = shop.opening_hours.find((entry) => entry.day === dayName);
-  const opensAt = openingHours?.open ? toMinutes(openingHours.opensAt) : null;
-  const closesAt = openingHours?.open ? toMinutes(openingHours.closesAt) : null;
-  if (opensAt === null || closesAt === null || closesAt <= opensAt) {
+  const operatingWindow = getOperatingWindowForDay(shop.opening_hours, dayName);
+  if (!operatingWindow) {
     return { date: dateValue, totalPrice, totalMinutes, services, slots: [] };
   }
+  const { opensAt, closesAt } = operatingWindow;
 
   const startsAtDay = getIstDateTime(dateValue, 0).toISOString();
   const endsAtDay = getIstDateTime(dateValue, 24 * 60).toISOString();
@@ -261,19 +249,19 @@ export async function getAvailability(
     (booking.expires_at && new Date(booking.expires_at).getTime() > now),
   );
   const slots: Slot[] = [];
-  for (let startMinute = opensAt; startMinute + totalMinutes <= closesAt; startMinute += slotStepMinutes) {
+  for (const startMinute of getSlotStartMinutes(opensAt, closesAt)) {
     const startsAt = getIstDateTime(dateValue, startMinute);
     const endsAt = getIstDateTime(dateValue, startMinute + totalMinutes);
     if (startsAt.getTime() <= now) {
       continue;
     }
 
-    const overlapping = active.filter(
-      (booking) =>
-        new Date(booking.starts_at).getTime() < endsAt.getTime() &&
-        new Date(booking.ends_at).getTime() > startsAt.getTime(),
-    ).length;
-    const remainingCapacity = shop.booking_capacity - overlapping;
+    const remainingCapacity = getRemainingCapacityForSlot(
+      shop.booking_capacity,
+      startsAt,
+      endsAt,
+      active,
+    );
     if (remainingCapacity > 0) {
       slots.push({
         startsAt: startsAt.toISOString(),

@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  getIstDateTime,
+  getOperatingWindowForDay,
+  getRemainingCapacityForSlot,
+  getSlotStartMinutes,
+  toMinutes,
+} from "./bookingTiming.ts";
+
+const exampleHours = [
+  { day: "Monday", open: true, opensAt: "09:00", closesAt: "22:00" },
+  { day: "Tuesday", open: true, opensAt: "09:00", closesAt: "22:00" },
+  { day: "Wednesday", open: true, opensAt: "11:00", closesAt: "22:00" },
+  { day: "Thursday", open: false, opensAt: null, closesAt: null },
+  { day: "Friday", open: true, opensAt: "09:00", closesAt: "22:00" },
+  { day: "Saturday", open: true, opensAt: "09:00", closesAt: "21:00" },
+  { day: "Sunday", open: true, opensAt: "11:00", closesAt: "19:00" },
+];
+
+test("shop schedule produces inclusive opening and closing slot boundaries by day", () => {
+  const cases = [
+    { day: "Monday", opening: 9 * 60, closing: 22 * 60 },
+    { day: "Wednesday", opening: 11 * 60, closing: 22 * 60 },
+    { day: "Saturday", opening: 9 * 60, closing: 21 * 60 },
+    { day: "Sunday", opening: 11 * 60, closing: 19 * 60 },
+  ];
+
+  for (const { day, opening, closing } of cases) {
+    const window = getOperatingWindowForDay(exampleHours, day);
+    assert.deepEqual(window, { opensAt: opening, closesAt: closing });
+    const starts = getSlotStartMinutes(window!.opensAt, window!.closesAt);
+    assert.equal(starts[0], opening);
+    assert.equal(starts[starts.length - 1], closing);
+  }
+});
+
+test("closed and missing shop days have no operating window", () => {
+  assert.equal(getOperatingWindowForDay(exampleHours, "Thursday"), null);
+  assert.equal(getOperatingWindowForDay(exampleHours, "Unknown"), null);
+});
+
+test("09:00-22:00 shop offers quarter-hour starts through 22:00 inclusively", () => {
+  const starts = getSlotStartMinutes(toMinutes("09:00")!, toMinutes("22:00")!);
+  const available = new Set(starts);
+
+  for (const time of [
+    8 * 60 + 59,
+    9 * 60,
+    9 * 60 + 15,
+    9 * 60 + 30,
+    9 * 60 + 45,
+    21 * 60 + 45,
+    22 * 60,
+    22 * 60 + 1,
+  ]) {
+    assert.equal(available.has(time), time >= 9 * 60 && time <= 22 * 60 && time % 15 === 0);
+  }
+  assert.equal(starts.length, 53);
+});
+
+test("slot times use 15-minute intervals and include closing only when aligned", () => {
+  const aligned = getSlotStartMinutes(9 * 60, 22 * 60);
+  const notAligned = getSlotStartMinutes(9 * 60, 21 * 60 + 58);
+
+  assert.equal(aligned[aligned.length - 2], 21 * 60 + 45);
+  assert.equal(notAligned[notAligned.length - 1], 21 * 60 + 45);
+});
+
+test("service duration does not prevent booking at closing", () => {
+  const closingTime = getIstDateTime("2026-12-16", 22 * 60);
+  const starts = getSlotStartMinutes(9 * 60, 22 * 60);
+
+  for (const duration of [10, 30, 60, 90]) {
+    const end = getIstDateTime("2026-12-16", 22 * 60 + duration);
+    assert.ok(starts.includes(22 * 60));
+    assert.ok(end.getTime() > closingTime.getTime());
+  }
+});
+
+test("overlapping bookings consume capacity while adjacent bookings do not", () => {
+  const startsAt = new Date("2026-12-16T16:30:00.000Z");
+  const endsAt = new Date("2026-12-16T17:00:00.000Z");
+  const bookings = [
+    { starts_at: "2026-12-16T16:00:00.000Z", ends_at: "2026-12-16T16:30:00.000Z" },
+    { starts_at: "2026-12-16T16:00:00.000Z", ends_at: "2026-12-16T16:45:00.000Z" },
+    { starts_at: "2026-12-16T17:00:00.000Z", ends_at: "2026-12-16T17:30:00.000Z" },
+  ];
+
+  assert.equal(getRemainingCapacityForSlot(1, startsAt, endsAt, bookings), 0);
+  assert.equal(
+    getRemainingCapacityForSlot(1, startsAt, endsAt, [bookings[1]]),
+    0,
+  );
+  assert.equal(getRemainingCapacityForSlot(1, startsAt, endsAt, [bookings[0], bookings[2]]), 1);
+});
+
+test("invalid opening-hour ranges return no slots", () => {
+  assert.deepEqual(getSlotStartMinutes(22 * 60, 9 * 60), []);
+  assert.deepEqual(getSlotStartMinutes(9 * 60, 9 * 60), []);
+  assert.deepEqual(getSlotStartMinutes(-1, 22 * 60), []);
+  assert.deepEqual(getSlotStartMinutes(9 * 60, 24 * 60 + 1), []);
+  assert.equal(toMinutes("24:00"), null);
+});
+
+test("midnight conversion uses the India timezone offset", () => {
+  assert.equal(
+    getIstDateTime("2026-12-16", 24 * 60).toISOString(),
+    "2026-12-16T18:30:00.000Z",
+  );
+});

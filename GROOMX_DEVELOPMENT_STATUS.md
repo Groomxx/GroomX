@@ -67,16 +67,24 @@ finish after closing.
 
 Changed files:
 
+- `frontend/customer/src/screens/SlotsScreen.tsx`
 - `backend/src/bookingTiming.ts`
 - `backend/src/bookingTiming.test.ts`
 - `backend/src/bookings.ts`
 - `backend/package.json`
+- `GROOMX_DEVELOPMENT_STATUS.md`
 
-No database migration or live booking record was changed.
+The booking grid is now a native bottom-sheet time selector with an internally scrollable list.
+It refreshes availability when opened and every 15 seconds while expanded, displays the backend's
+remaining chair count, and clears a selected slot if it becomes unavailable. The date selector,
+service summary, and payment flow remain in place.
 
-Verification: backend tests pass, including inclusive start boundaries, the supplied day-specific
-schedule, closed days, service completion after closing, and overlapping versus adjacent bookings.
-`npx tsc --noEmit` and `git diff --check` pass.
+No database migration, live booking record, or production deployment was changed.
+
+Verification: frontend lint and type-check pass. Backend tests pass (10 total), including inclusive
+start boundaries, 18:00/21:00/22:00 closes, the supplied day-specific schedule, closed days,
+service completion after closing, and overlapping versus adjacent bookings. Backend type-check
+and `git diff --check` pass.
 
 ### Investigation result
 
@@ -167,22 +175,22 @@ Before implementation:
 ### Proposed solution
 
 Slot starts are generated in one backend helper and remain subject to the existing current-time,
-capacity, overlap, and atomic reservation checks. No frontend or database migration was necessary.
+capacity, overlap, and atomic reservation checks. The frontend displays only backend-returned
+available slots and re-fetches chair counts while the selector is open.
 
-### Testing plan
+### Android manual verification
 
-After approval and reproduction:
+On the Android app, select the example shop and verify:
 
-- 30-minute service, 10:00 PM close: final start 10:00 PM
-- 45-minute service, 10:00 PM close: final start 10:00 PM
-- Starts remain in 15-minute increments through the closing time when aligned
-- Service completion may extend beyond closing time, as requested
-- 15-minute interval: verify starts remain consistent and include closing only when aligned
-- Different dates and weekdays
-- Existing confirmed booking conflicts
-- Active payment/approval holds
-- Frontend/backend labels in Asia/Kolkata
-- Existing booking records remain unchanged
+- For a 22:00 close, expand `Available Time` and confirm `10:00 pm` appears.
+- For an 18:00 close, confirm `6:00 pm` appears; verify closed days have no options.
+- Verify the dropdown scrolls and each option shows the returned chair count.
+- Select a time, confirm the collapsed selector shows it, then complete the existing booking/payment flow.
+- Open the selector and verify updated availability after another booking is created.
+
+The app's default API points at the deployed backend unless `EXPO_PUBLIC_API_URL` overrides it.
+The screenshot's 9:45 PM last slot matches the old duration-limited server response; local source
+now includes closing time, but the deployed backend has not been updated from this workspace.
 
 ## Other audit findings
 

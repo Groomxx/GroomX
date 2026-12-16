@@ -11,19 +11,19 @@ import {
 const exampleHours = [
   { day: "Monday", open: true, opensAt: "09:00", closesAt: "22:00" },
   { day: "Tuesday", open: true, opensAt: "09:00", closesAt: "22:00" },
-  { day: "Wednesday", open: true, opensAt: "11:00", closesAt: "22:00" },
-  { day: "Thursday", open: false, opensAt: null, closesAt: null },
-  { day: "Friday", open: true, opensAt: "09:00", closesAt: "22:00" },
-  { day: "Saturday", open: true, opensAt: "09:00", closesAt: "21:00" },
-  { day: "Sunday", open: true, opensAt: "11:00", closesAt: "19:00" },
+  { day: "Wednesday", open: true, opensAt: "09:00", closesAt: "18:00" },
+  { day: "Thursday", open: true, opensAt: "09:00", closesAt: "18:00" },
+  { day: "Friday", open: true, opensAt: "09:00", closesAt: "18:00" },
+  { day: "Saturday", open: true, opensAt: "09:00", closesAt: "18:00" },
+  { day: "Sunday", open: true, opensAt: "09:00", closesAt: "18:00" },
 ];
 
 test("shop schedule produces inclusive opening and closing slot boundaries by day", () => {
   const cases = [
     { day: "Monday", opening: 9 * 60, closing: 22 * 60 },
-    { day: "Wednesday", opening: 11 * 60, closing: 22 * 60 },
-    { day: "Saturday", opening: 9 * 60, closing: 21 * 60 },
-    { day: "Sunday", opening: 11 * 60, closing: 19 * 60 },
+    { day: "Wednesday", opening: 9 * 60, closing: 18 * 60 },
+    { day: "Saturday", opening: 9 * 60, closing: 18 * 60 },
+    { day: "Sunday", opening: 9 * 60, closing: 18 * 60 },
   ];
 
   for (const { day, opening, closing } of cases) {
@@ -36,7 +36,12 @@ test("shop schedule produces inclusive opening and closing slot boundaries by da
 });
 
 test("closed and missing shop days have no operating window", () => {
-  assert.equal(getOperatingWindowForDay(exampleHours, "Thursday"), null);
+  assert.equal(
+    getOperatingWindowForDay([
+      { day: "Thursday", open: false, opensAt: null, closesAt: null },
+    ], "Thursday"),
+    null,
+  );
   assert.equal(getOperatingWindowForDay(exampleHours, "Unknown"), null);
 });
 
@@ -61,9 +66,13 @@ test("09:00-22:00 shop offers quarter-hour starts through 22:00 inclusively", ()
 
 test("slot times use 15-minute intervals and include closing only when aligned", () => {
   const aligned = getSlotStartMinutes(9 * 60, 22 * 60);
+  const sixPmClose = getSlotStartMinutes(9 * 60, 18 * 60);
+  const ninePmClose = getSlotStartMinutes(9 * 60, 21 * 60);
   const notAligned = getSlotStartMinutes(9 * 60, 21 * 60 + 58);
 
   assert.equal(aligned[aligned.length - 2], 21 * 60 + 45);
+  assert.equal(sixPmClose[sixPmClose.length - 1], 18 * 60);
+  assert.equal(ninePmClose[ninePmClose.length - 1], 21 * 60);
   assert.equal(notAligned[notAligned.length - 1], 21 * 60 + 45);
 });
 

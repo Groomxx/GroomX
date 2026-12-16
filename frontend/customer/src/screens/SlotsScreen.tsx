@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  FlatList,
   Linking,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from "react-native";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { formatRupees, type Service, type Shop } from "../data/shops";
 import {
   bookingDateChoices,
@@ -18,7 +21,6 @@ import {
   type CustomerBooking,
   type TimeSlot,
 } from "../data/slots";
-import { columnWidth, contentWidth } from "../ui/layout";
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
 
@@ -87,45 +89,89 @@ export function SlotsScreen({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [refreshingAvailability, setRefreshingAvailability] = useState(false);
+  const [timePickerOpen, setTimePickerOpen] = useState(false);
   const [availability, setAvailability] = useState<Awaited<ReturnType<typeof getAvailability>> | null>(null);
   const [booking, setBooking] = useState<CustomerBooking | null>(null);
   const [clockNow, setClockNow] = useState(0);
   const paymentRedirected = useRef(false);
+  const availabilityRequestId = useRef(0);
   const serviceIdsKey = useMemo(() => services.map((service) => service.id).join(","), [services]);
   const totalPrice = availability?.totalPrice ?? services.reduce((total, service) => total + service.price, 0);
   const totalMinutes = availability?.totalMinutes ?? services.reduce((total, service) => total + service.minutes, 0);
+  const selectedSlot = availability?.slots.find((slot) => slot.id === heldSlot?.id) ?? null;
   const approvalSecondsLeft = booking?.approvalExpiresAt && clockNow > 0
     ? Math.max(0, Math.ceil((new Date(booking.approvalExpiresAt).getTime() - clockNow) / 1000))
     : null;
   const bookingId = booking?.id;
   const bookingStatus = booking?.status;
-  const { width } = useWindowDimensions();
-  const inner = contentWidth(width);
-  const columns = inner < 330 ? 2 : inner >= 460 ? 4 : 3;
-  const slotWidth = columnWidth(inner, columns, 10);
+  const insets = useSafeAreaInsets();
+
+  const loadAvailability = useCallback(async (silent = false) => {
+    const requestId = ++availabilityRequestId.current;
+    if (!silent) {
+      setRefreshingAvailability(true);
+    }
+    setError("");
+    try {
+      const result = await getAvailability(shop.id, selectedDate, serviceIdsKey.split(",").filter(Boolean));
+      if (requestId !== availabilityRequestId.current) {
+        return null;
+      }
+      setAvailability(result);
+      return result;
+    } catch (reason: unknown) {
+      if (requestId === availabilityRequestId.current) {
+        setError(reason instanceof Error ? reason.message : "Could not load live availability.");
+      }
+      return null;
+    } finally {
+      if (requestId === availabilityRequestId.current) {
+        if (!silent) {
+          setRefreshingAvailability(false);
+        }
+      }
+    }
+  }, [shop.id, selectedDate, serviceIdsKey]);
 
   useEffect(() => {
+    const requestId = ++availabilityRequestId.current;
     let active = true;
     getAvailability(shop.id, selectedDate, serviceIdsKey.split(",").filter(Boolean))
       .then((result) => {
-        if (active) {
+        if (active && requestId === availabilityRequestId.current) {
           setAvailability(result);
         }
       })
       .catch((reason: unknown) => {
-        if (active) {
+        if (active && requestId === availabilityRequestId.current) {
           setError(reason instanceof Error ? reason.message : "Could not load live availability.");
         }
       })
       .finally(() => {
-        if (active) {
+        if (active && requestId === availabilityRequestId.current) {
           setLoading(false);
         }
       });
     return () => {
       active = false;
+      availabilityRequestId.current += 1;
     };
   }, [shop.id, selectedDate, serviceIdsKey]);
+
+  useEffect(() => {
+    if (!timePickerOpen) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void loadAvailability(true).then((latest) => {
+        if (latest && heldSlot && !latest.slots.some((slot) => slot.id === heldSlot.id)) {
+          onHold(null);
+        }
+      });
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [timePickerOpen, loadAvailability, heldSlot, onHold]);
 
   useEffect(() => {
     if (!bookingId || (bookingStatus !== "pending_payment" && bookingStatus !== "pending_approval")) {
@@ -232,6 +278,14 @@ export function SlotsScreen({
     }
   }
 
+  async function openTimePicker() {
+    setTimePickerOpen(true);
+    const latest = await loadAvailability();
+    if (latest && heldSlot && !latest.slots.some((slot) => slot.id === heldSlot.id)) {
+      onHold(null);
+    }
+  }
+
   return (
     <Screen>
       <BackLink label={shop.name} onPress={onBack} />
@@ -289,43 +343,42 @@ export function SlotsScreen({
         })}
       </ScrollView>
 
-      <Text style={[styles.sectionTitle, { color: colors.text }]}>Available times</Text>
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Available Time</Text>
       {loading ? <ActivityIndicator color={colors.accent} /> : null}
-      {!loading && availability?.slots.length === 0 ? (
+      {!loading && !refreshingAvailability && availability?.slots.length === 0 ? (
         <Text style={[styles.note, { color: colors.muted }]}>
           No times are available on this date. Try another date.
         </Text>
       ) : null}
-      <View style={styles.grid}>
-        {availability?.slots.map((slot) => {
-          const selected = heldSlot?.id === slot.id;
-          return (
-            <Pressable
-              key={slot.id}
-              onPress={() => {
-                setBooking(null);
-                setNotice("");
-                onHold(slot);
-              }}
-              style={[
-                styles.slot,
-                {
-                  width: slotWidth,
-                  backgroundColor: selected ? colors.accent : colors.card,
-                  borderColor: selected ? colors.accent : colors.line,
-                },
-              ]}
-            >
-              <Text style={[styles.slotText, { color: selected ? colors.accentText : colors.text }]}>
-                {slot.label}
-              </Text>
-              <Text style={[styles.slotState, { color: selected ? colors.accentText : colors.muted }]}>
-                {slot.remainingCapacity} chair{slot.remainingCapacity === 1 ? "" : "s"} left
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={
+          selectedSlot
+            ? `${selectedSlot.label}, ${selectedSlot.remainingCapacity} chairs left. Change time`
+            : "Select a time"
+        }
+        accessibilityState={{ disabled: loading || refreshingAvailability }}
+        disabled={loading || refreshingAvailability}
+        onPress={() => void openTimePicker()}
+        style={[
+          styles.timeSelector,
+          {
+            backgroundColor: colors.card,
+            borderColor: selectedSlot ? colors.accent : colors.line,
+            opacity: loading || refreshingAvailability ? 0.7 : 1,
+          },
+        ]}
+      >
+        <Text
+          numberOfLines={1}
+          style={[styles.timeSelectorText, { color: selectedSlot ? colors.text : colors.muted }]}
+        >
+          {selectedSlot
+            ? `${selectedSlot.label}  ·  ${selectedSlot.remainingCapacity} chair${selectedSlot.remainingCapacity === 1 ? "" : "s"} left`
+            : loading ? "Loading available times..." : "Select a time"}
+        </Text>
+        <MaterialCommunityIcons name="chevron-down" size={24} color={colors.accent} />
+      </Pressable>
 
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Payment</Text>
       {heldSlot ? (
@@ -425,6 +478,100 @@ export function SlotsScreen({
           </Text>
         </Pressable>
       ) : null}
+      <Modal
+        visible={timePickerOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setTimePickerOpen(false)}
+      >
+        <View style={styles.timePickerBackdrop}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close available times"
+            onPress={() => setTimePickerOpen(false)}
+            style={StyleSheet.absoluteFill}
+          />
+          <View
+            style={[
+              styles.timePickerSheet,
+              {
+                backgroundColor: colors.background,
+                borderColor: colors.line,
+                paddingBottom: Math.max(20, insets.bottom + 12),
+              },
+            ]}
+          >
+            <View style={styles.timePickerHeader}>
+              <View style={styles.timePickerHeading}>
+                <Text style={[styles.timePickerTitle, { color: colors.text }]}>Available Time</Text>
+                <Text style={[styles.timePickerSubtitle, { color: colors.muted }]}>
+                  {shop.name} · {dates.find((date) => date.value === selectedDate)?.weekday ?? ""}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close available times"
+                hitSlop={10}
+                onPress={() => setTimePickerOpen(false)}
+              >
+                <MaterialCommunityIcons name="close" size={24} color={colors.text} />
+              </Pressable>
+            </View>
+            {refreshingAvailability ? (
+              <View style={styles.timePickerMessage}>
+                <ActivityIndicator color={colors.accent} />
+                <Text style={[styles.note, { color: colors.muted }]}>Refreshing available times...</Text>
+              </View>
+            ) : error ? (
+              <Text style={[styles.error, styles.timePickerError]}>{error}</Text>
+            ) : availability?.slots.length ? (
+              <FlatList
+                data={availability.slots}
+                keyExtractor={(slot) => slot.id}
+                style={styles.timeOptionsList}
+                contentContainerStyle={styles.timeOptionsContent}
+                showsVerticalScrollIndicator
+                nestedScrollEnabled
+                renderItem={({ item: slot }) => {
+                  const selected = heldSlot?.id === slot.id;
+                  return (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${slot.label}, ${slot.remainingCapacity} chair${slot.remainingCapacity === 1 ? "" : "s"} left`}
+                      accessibilityState={{ selected }}
+                      onPress={() => {
+                        onHold(slot);
+                        setBooking(null);
+                        setNotice("");
+                        setTimePickerOpen(false);
+                      }}
+                      style={[
+                        styles.timeOption,
+                        {
+                          backgroundColor: selected ? colors.pressed : colors.card,
+                          borderColor: selected ? colors.accent : colors.line,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.timeOptionLabel, { color: colors.text }]}>{slot.label}</Text>
+                      <Text style={[styles.timeOptionAvailability, { color: colors.muted }]}>
+                        {slot.remainingCapacity} chair{slot.remainingCapacity === 1 ? "" : "s"} left
+                      </Text>
+                      {selected ? (
+                        <MaterialCommunityIcons name="check" size={20} color={colors.accent} />
+                      ) : null}
+                    </Pressable>
+                  );
+                }}
+              />
+            ) : (
+              <Text style={[styles.note, styles.timePickerEmpty, { color: colors.muted }]}>
+                No times are available on this date. Try another date.
+              </Text>
+            )}
+          </View>
+        </View>
+      </Modal>
     </Screen>
   );
 }
@@ -477,24 +624,90 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
   },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10,
-  },
-  slot: {
+  timeSelector: {
+    minHeight: 56,
     borderWidth: 1,
     borderRadius: 14,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    flexDirection: "row",
     alignItems: "center",
-    gap: 2,
+    gap: 10,
   },
-  slotText: {
-    fontSize: 14,
+  timeSelectorText: {
+    flex: 1,
+    fontSize: 15,
     fontWeight: "700",
   },
-  slotState: {
-    fontSize: 12,
+  timePickerBackdrop: {
+    flex: 1,
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(0,0,0,0.45)",
+  },
+  timePickerSheet: {
+    maxHeight: "82%",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 20,
+    paddingTop: 22,
+  },
+  timePickerHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 14,
+  },
+  timePickerHeading: {
+    flex: 1,
+    gap: 4,
+  },
+  timePickerTitle: {
+    fontSize: 20,
+    fontWeight: "800",
+  },
+  timePickerSubtitle: {
+    fontSize: 13,
+  },
+  timePickerMessage: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    minHeight: 120,
+  },
+  timePickerError: {
+    marginTop: 4,
+    marginBottom: 12,
+  },
+  timePickerEmpty: {
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  timeOptionsList: {
+    flexGrow: 0,
+    flexShrink: 1,
+    maxHeight: 460,
+  },
+  timeOptionsContent: {
+    gap: 8,
+    paddingBottom: 4,
+  },
+  timeOption: {
+    minHeight: 58,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  timeOptionLabel: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  timeOptionAvailability: {
+    fontSize: 13,
   },
   paymentSummary: {
     borderWidth: 1,

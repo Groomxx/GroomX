@@ -35,6 +35,7 @@ import { useTheme, type AppColors } from "../ui/theme";
 import {
   getCustomerNotifications,
   markCustomerNotificationsRead,
+  subscribeGroomXNotifications,
   type GroomXNotification,
 } from "../../../shared/notifications";
 
@@ -97,6 +98,7 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
   const [passwordNotice, setPasswordNotice] = useState("");
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<GroomXNotification[]>([]);
+  const [notificationsError, setNotificationsError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -160,15 +162,28 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
 
   useEffect(() => {
     let active = true;
-    getCustomerNotifications(customerToken)
-      .then((result) => {
-        if (active) setNotifications(result.notifications);
-      })
-      .catch(() => undefined);
+    async function loadNotifications() {
+      try {
+        const result = await getCustomerNotifications(customerToken);
+        if (active) {
+          setNotifications(result.notifications);
+          setNotificationsError("");
+        }
+      } catch (reason) {
+        if (active) {
+          setNotificationsError(getUserFacingError(reason, "Could not load notifications."));
+        }
+      }
+    }
+    void loadNotifications();
+    const unsubscribe = accountProfile?.id
+      ? subscribeGroomXNotifications(accountProfile.id, () => void loadNotifications())
+      : () => undefined;
     return () => {
       active = false;
+      unsubscribe();
     };
-  }, [customerToken, notificationsOpen]);
+  }, [customerToken, accountProfile?.id]);
 
   const activeCount = bookings.filter((booking) => (
     ["pending_payment", "pending_approval", "confirmed"].includes(booking.status)
@@ -454,20 +469,32 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
                 setNotificationsOpen((open) => !open);
                 const unread = notifications.filter((item) => !item.isRead).map((item) => item.id);
                 if (!notificationsOpen && unread.length > 0) {
-                  await markCustomerNotificationsRead(customerToken, unread);
-                  setNotifications((current) => current.map((item) =>
-                    unread.includes(item.id) ? { ...item, isRead: true } : item,
-                  ));
+                  try {
+                    await markCustomerNotificationsRead(customerToken, unread);
+                    setNotifications((current) => current.map((item) =>
+                      unread.includes(item.id) ? { ...item, isRead: true } : item,
+                    ));
+                  } catch (reason) {
+                    setNotificationsError(getUserFacingError(reason, "Could not update notifications."));
+                  }
                 }
               }}
               style={styles.profileAction}
             >
               <MaterialCommunityIcons name="bell-outline" size={22} color={colors.accent} />
+              {notifications.some((item) => !item.isRead) ? (
+                <View style={styles.notificationBadge}>
+                  <Text style={styles.notificationBadgeText}>
+                    {notifications.filter((item) => !item.isRead).length}
+                  </Text>
+                </View>
+              ) : null}
             </Pressable>
           </View>
           {notificationsOpen ? (
             <View style={styles.profileCard}>
               <Text style={styles.detailLabel}>Notifications</Text>
+              {notificationsError ? <Text style={styles.error}>{notificationsError}</Text> : null}
               {notifications.length === 0 ? (
                 <Text style={styles.profileNote}>No notifications yet.</Text>
               ) : notifications.slice(0, 20).map((item) => (
@@ -488,23 +515,34 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
           ) : null}
 
           <View style={styles.hero}>
-            <Pressable
-              accessibilityRole={editingProfile ? "button" : undefined}
-              accessibilityLabel={editingProfile ? "Choose a profile photo" : undefined}
-              disabled={!editingProfile}
-              onPress={() => setPhotoPickerOpen(true)}
-              style={[styles.avatar, editingProfile && styles.avatarEditable]}
-            >
-              {selectedPhoto || profilePhotoUrl ? (
-                <Image
-                  accessibilityLabel="Customer profile photo preview"
-                  source={{ uri: selectedPhoto?.uri ?? profilePhotoUrl }}
-                  style={styles.avatarImage}
-                />
-              ) : (
-                <Text style={styles.avatarText}>{initials}</Text>
-              )}
-            </Pressable>
+            <View style={styles.avatarContainer}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Edit customer profile photo"
+                onPress={() => setPhotoPickerOpen(true)}
+                style={styles.avatar}
+              >
+                {selectedPhoto || profilePhotoUrl ? (
+                  <Image
+                    accessibilityLabel="Customer profile photo preview"
+                    source={{ uri: selectedPhoto?.uri ?? profilePhotoUrl }}
+                    style={styles.avatarImage}
+                  />
+                ) : (
+                  <Text style={styles.avatarText}>{initials}</Text>
+                )}
+                <View style={styles.avatarEditBadge}>
+                  <MaterialCommunityIcons name="camera-outline" size={14} color={colors.accentText} />
+                </View>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setPhotoPickerOpen(true)}
+                style={styles.editPhotoButton}
+              >
+                <Text style={styles.editPhotoText}>Edit Photo</Text>
+              </Pressable>
+            </View>
             <View style={styles.heroCopy}>
               <Text style={styles.eyebrow}>CUSTOMER ACCOUNT</Text>
               <Text style={styles.name}>{profileName}</Text>
@@ -574,7 +612,6 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
             {!editingProfile && photoError ? <Text style={styles.error}>{photoError}</Text> : null}
             {editingProfile ? (
               <View style={styles.profileForm}>
-                <Text style={styles.profileNote}>Tap your profile photo above to choose an image or take a new one.</Text>
                 {photoError ? <Text style={styles.error}>{photoError}</Text> : null}
                 {photoNotice ? <Text style={styles.profileNote}>{photoNotice}</Text> : null}
                 {selectedPhoto ? (
@@ -733,18 +770,58 @@ function createAccountStyles(colors: AppColors) {
       gap: 14,
       padding: 16,
     },
+    avatarContainer: {
+      alignItems: "center",
+      gap: 4,
+    },
     avatar: {
       alignItems: "center",
       backgroundColor: colors.accent,
-      borderRadius: 18,
+      borderRadius: 40,
       height: 58,
       justifyContent: "center",
       overflow: "hidden",
+      position: "relative",
       width: 58,
     },
-    avatarEditable: {
-      borderColor: colors.line,
+    avatarEditBadge: {
+      alignItems: "center",
+      backgroundColor: colors.accent,
+      borderColor: colors.surface,
+      borderRadius: 12,
       borderWidth: 2,
+      bottom: 0,
+      height: 24,
+      justifyContent: "center",
+      position: "absolute",
+      right: 0,
+      width: 24,
+    },
+    editPhotoButton: {
+      paddingHorizontal: 4,
+      paddingVertical: 2,
+    },
+    editPhotoText: {
+      color: colors.accent,
+      fontSize: 11,
+      fontWeight: "800",
+    },
+    notificationBadge: {
+      alignItems: "center",
+      backgroundColor: "#b42318",
+      borderRadius: 9,
+      height: 18,
+      justifyContent: "center",
+      minWidth: 18,
+      position: "absolute",
+      right: -2,
+      top: -2,
+    },
+    notificationBadgeText: {
+      color: colors.accentText,
+      fontSize: 10,
+      fontWeight: "800",
+      paddingHorizontal: 4,
     },
     avatarImage: {
       height: "100%",

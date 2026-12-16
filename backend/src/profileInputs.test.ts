@@ -36,6 +36,7 @@ test("shop profile updates normalize address fields and reject protected fields"
   const details = {
     name: " GroomX Studio ",
     description: " Modern grooming ",
+    phone: " +91 98765 43210 ",
     address: " 12 Main Street ",
     area: " Central ",
     city: " Pune ",
@@ -47,6 +48,7 @@ test("shop profile updates normalize address fields and reject protected fields"
     value: {
       name: "GroomX Studio",
       description: "Modern grooming",
+      phone: "9876543210",
       address: "12 Main Street",
       area: "Central",
       city: "Pune",

@@ -164,6 +164,7 @@ export async function updatePartnerShopProfile(
     .update({
       name: details.name,
       description: details.description,
+      phone: details.phone,
       address: details.address,
       area: details.area,
       city: details.city,

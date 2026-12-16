@@ -15,6 +15,12 @@ import type { ImagePickerAsset } from "expo-image-picker";
 import { getUserFacingError } from "../../shared/api";
 import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
 import { getSupabaseClient } from "../../shared/supabase";
+import {
+  getPartnerNotifications,
+  markPartnerNotificationsRead,
+  subscribeGroomXNotifications,
+  type GroomXNotification,
+} from "../../shared/notifications";
 import { ShopApplicationForm } from "../components/ShopApplicationForm";
 import { PartnerAnalyticsPanel } from "../components/PartnerAnalytics";
 import { PasswordUpdateScreen } from "../../customer/src/screens/PasswordUpdateScreen";
@@ -185,6 +191,9 @@ export default function PartnerHomeScreen({
   const [editingShopDetails, setEditingShopDetails] = useState(false);
   const [savingShopDetails, setSavingShopDetails] = useState(false);
   const [shopProfileDraft, setShopProfileDraft] = useState<PartnerShopProfileUpdate | null>(null);
+  const [notifications, setNotifications] = useState<GroomXNotification[]>([]);
+  const [notificationsError, setNotificationsError] = useState("");
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   async function loadShops(accessToken: string) {
     const [shopResult, accountResult] = await Promise.all([
@@ -292,6 +301,66 @@ export default function PartnerHomeScreen({
     };
   }, [bookingShopId, mode, token]);
 
+  useEffect(() => {
+    if (!token || !partnerAccount?.id) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const result = await getPartnerNotifications(token);
+        if (active) {
+          setNotifications(result.notifications);
+          setNotificationsError("");
+        }
+      } catch (reason) {
+        if (active) {
+          setNotificationsError(getUserFacingError(reason, "Could not load notifications."));
+        }
+      }
+    };
+    void refresh();
+    const unsubscribe = subscribeGroomXNotifications(partnerAccount.id, () => void refresh());
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [partnerAccount?.id, token]);
+
+  async function togglePartnerNotifications() {
+    const opening = !notificationsOpen;
+    setNotificationsOpen(opening);
+    if (!opening) return;
+    const unread = notifications.filter((item) => !item.isRead).map((item) => item.id);
+    if (unread.length === 0) return;
+    try {
+      await markPartnerNotificationsRead(token, unread);
+      setNotifications((current) => current.map((item) =>
+        unread.includes(item.id) ? { ...item, isRead: true } : item,
+      ));
+    } catch (reason) {
+      setNotificationsError(getUserFacingError(reason, "Could not update notifications."));
+    }
+  }
+
+  async function openPartnerNotification(item: GroomXNotification) {
+    setNotificationsOpen(false);
+    if (!item.isRead) {
+      try {
+        await markPartnerNotificationsRead(token, [item.id]);
+        setNotifications((current) => current.map((notification) =>
+          notification.id === item.id ? { ...notification, isRead: true } : notification,
+        ));
+      } catch (reason) {
+        setNotificationsError(getUserFacingError(reason, "Could not update notification status."));
+      }
+    }
+    const shopId = typeof item.data.shopId === "string" ? item.data.shopId : "";
+    if (shopId && shops.some((shop) => shop.id === shopId)) {
+      await openBookings(shopId);
+    } else {
+      setMode("shops");
+    }
+  }
+
   async function retryLoadPartnerAccount() {
     setError("");
     setLoading(true);
@@ -353,6 +422,7 @@ export default function PartnerHomeScreen({
     setShopProfileDraft({
       name: target.name,
       description: target.description,
+      phone: target.phone,
       address: target.address,
       area: target.area,
       city: target.city,
@@ -1113,6 +1183,29 @@ export default function PartnerHomeScreen({
             )}
 
             <Text style={styles.dashboardSectionTitle}>Manage your business</Text>
+            <ActionButton
+              title={`Notifications${notifications.some((item) => !item.isRead) ? ` (${notifications.filter((item) => !item.isRead).length} new)` : ""}`}
+              onPress={() => void togglePartnerNotifications()}
+            />
+            {notificationsOpen ? (
+              <View style={styles.shopCard}>
+                {notificationsError ? <Text style={styles.error}>{notificationsError}</Text> : null}
+                {notifications.length === 0 ? (
+                  <Text style={styles.shopAddress}>No notifications yet.</Text>
+                ) : notifications.slice(0, 25).map((item) => (
+                  <Pressable
+                    key={item.id}
+                    accessibilityRole="button"
+                    onPress={() => void openPartnerNotification(item)}
+                    style={styles.dashboardTile}
+                  >
+                    <Text style={styles.shopName}>{item.title}</Text>
+                    <Text style={styles.shopAddress}>{item.message}</Text>
+                    {!item.isRead ? <Text style={styles.status}>New</Text> : null}
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
             <View style={styles.dashboardGrid}>
               {dashboardActions.map((action) => (
                 <Pressable
@@ -1255,6 +1348,16 @@ export default function PartnerHomeScreen({
                         placeholderTextColor={colors.muted}
                         style={[inputStyle, styles.descriptionInput]}
                         value={shopProfileDraft.description}
+                      />
+                      <TextInput
+                        accessibilityLabel="Shop contact phone"
+                        editable={!savingShopDetails}
+                        keyboardType="phone-pad"
+                        onChangeText={(phone) => setShopProfileDraft((current) => current ? { ...current, phone } : current)}
+                        placeholder="Shop contact phone"
+                        placeholderTextColor={colors.muted}
+                        style={inputStyle}
+                        value={shopProfileDraft.phone}
                       />
                       <TextInput
                         accessibilityLabel="Street address"

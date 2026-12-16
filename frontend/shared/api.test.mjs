@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apiErrorMessage, getUserFacingError } from "./api.ts";
+import { apiErrorMessage, apiRequest, getUserFacingError } from "./api.ts";
 
 test("API errors keep safe validation and booking-conflict messages", () => {
   assert.equal(
@@ -16,12 +16,31 @@ test("API errors replace infrastructure details with status-appropriate guidance
   );
   assert.equal(
     apiErrorMessage(404, null, "Route not found.", "Could not load shops."),
-    "This service is temporarily unavailable. Please try again later.",
+    "This GroomX feature is not available on the current server version. Please try again after the server update.",
   );
   assert.equal(
     apiErrorMessage(400, null, "Run backend/sql/users-login.sql, then retry.", "Could not log in."),
     "Could not log in.",
   );
+});
+
+test("password endpoint 404 explains that the server needs an update", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: "Route not found." }), { status: 404 });
+  console.error = () => undefined;
+  try {
+    await assert.rejects(
+      apiRequest("/auth/password", {}, {
+        operation: "update password",
+        fallback: "Could not update your password.",
+      }),
+      (error) => error.message === "Password updates are not available on the current GroomX server version. Please contact support.",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+  }
 });
 
 test("partner approval and authentication errors remain understandable", () => {

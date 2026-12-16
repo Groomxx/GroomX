@@ -38,7 +38,7 @@ function isSafeUserMessage(message: string): boolean {
 function statusFallback(status: number, fallback: string): string {
   if (status === 401) return "Please sign in again to continue.";
   if (status === 403) return "You don't have permission to complete this action.";
-  if (status === 404) return "This service is temporarily unavailable. Please try again later.";
+  if (status === 404) return "This GroomX feature is not available on the current server version. Please try again after the server update.";
   if (status === 429) return "Too many attempts. Please wait a moment and try again.";
   if (status >= 500) return "We're having trouble connecting. Please try again.";
   return fallback;
@@ -169,7 +169,14 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     const details = getResponseError(payload);
-    const message = apiErrorMessage(response.status, details.code, details.message, context.fallback);
+    const fallback =
+      response.status === 404 && path.split("?", 1)[0] === "/auth/password"
+        ? "Password updates are not available on the current GroomX server version. Please contact support."
+        : context.fallback;
+    const message =
+      response.status === 404 && path.split("?", 1)[0] === "/auth/password"
+        ? fallback
+        : apiErrorMessage(response.status, details.code, details.message, fallback);
     const error = new ApiRequestError(
       message,
       response.status,
@@ -177,7 +184,7 @@ export async function apiRequest<T>(
       details.code,
       response.headers.get("x-request-id"),
     );
-    if (response.status >= 500) {
+    if (response.status >= 500 || response.status === 404) {
       logApiFailure(error, context.operation);
     }
     throw error;

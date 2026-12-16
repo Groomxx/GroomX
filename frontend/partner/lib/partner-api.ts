@@ -36,7 +36,7 @@ export type PartnerAccountNameUpdate = {
 
 export type PartnerShopProfileUpdate = Pick<
   PartnerShop,
-  "name" | "description" | "address" | "area" | "city" | "state" | "postalCode"
+  "name" | "description" | "phone" | "address" | "area" | "city" | "state" | "postalCode"
 > & {
   openingHours: PartnerShop["openingHours"];
 };

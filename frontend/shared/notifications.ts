@@ -2,6 +2,7 @@ import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import Constants from "expo-constants";
 import { apiRequest } from "./api";
+import { getSupabaseClient } from "./supabase";
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -24,6 +25,30 @@ export type GroomXNotification = {
   createdAt: string;
   expiresAt: string | null;
 };
+
+export function subscribeGroomXNotifications(
+  recipientUserId: string,
+  onChange: () => void,
+): () => void {
+  const supabase = getSupabaseClient();
+  if (!supabase) return () => undefined;
+  const channel = supabase
+    .channel(`groomx-notifications-${recipientUserId}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "notifications",
+        filter: `recipient_user_id=eq.${recipientUserId}`,
+      },
+      onChange,
+    )
+    .subscribe();
+  return () => {
+    void supabase.removeChannel(channel);
+  };
+}
 
 export async function registerGroomXPushToken(
   supabaseAccessToken: string,

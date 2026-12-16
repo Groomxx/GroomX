@@ -14,7 +14,11 @@ export async function requestAccountPasswordReset(email: string): Promise<void> 
     : Linking.createURL("auth/reset-password");
   const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
   if (error) {
-    console.error("Customer password reset email request failed:", { code: error.code });
+    console.error("Customer password reset email request failed:", {
+      code: error.code ?? null,
+      status: error.status ?? null,
+      errorName: error.name,
+    });
     throw new Error("Could not send reset instructions. Please try again later.");
   }
 }
@@ -25,7 +29,15 @@ export async function updateAccountPassword(password: string): Promise<void> {
     throw new Error("Secure password updates are temporarily unavailable. Please try again later.");
   }
   const { data, error } = await supabase.auth.getSession();
-  if (error || !data.session) {
+  if (error) {
+    console.error("Password update session lookup failed:", {
+      code: error.code ?? null,
+      status: error.status ?? null,
+      errorName: error.name,
+    });
+    throw new Error("Could not check your secure password session. Please sign in again.");
+  }
+  if (!data.session) {
     throw new Error("Your password reset session has expired. Request a new reset email.");
   }
 

@@ -83,9 +83,17 @@ async function sendExpoPush(
 }
 
 export async function createGroomXNotification(input: CreateNotificationInput): Promise<void> {
-  const expiresAt =
-    input.expiresAt ??
-    new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const terminalEvent = new Set<GroomXNotificationType>([
+    "booking_cancelled",
+    "booking_declined",
+    "service_completed",
+    "booking_no_show",
+  ]).has(input.type);
+  const expiresAt = input.expiresAt !== undefined
+    ? input.expiresAt
+    : terminalEvent
+      ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+      : null;
   const { error } = await supabase
     .from("notifications")
     .insert({
@@ -187,6 +195,7 @@ export async function listGroomXNotifications(
     .eq("recipient_user_id", recipientUserId)
     .eq("recipient_role", role)
     .is("archived_at", null)
+    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
     .order("created_at", { ascending: false })
     .limit(100);
   if (error) {
@@ -236,6 +245,7 @@ export async function listRecipientNotifications(
     .eq("recipient_user_id", recipientUserId)
     .eq("recipient_role", role)
     .is("archived_at", null)
+    .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
     .order("created_at", { ascending: false })
     .limit(100);
   if (error) throw new Error("Could not load notifications.");

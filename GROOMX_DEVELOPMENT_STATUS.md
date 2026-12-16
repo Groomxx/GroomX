@@ -2,14 +2,15 @@
 
 Last updated: 2026-12-16
 Branch: `arjun-dev`
-Current commit: `f752851`
-Working tree: contains local changes for Priorities 2 through 5; no commit or push made
+Current commit: `947219f`
+Working tree: contains uncommitted local changes; no commit or push made
 
 ## Development scope
 
 This handover records the original investigation and subsequent local implementation work.
-No production database, Supabase configuration, Render deployment, EAS configuration, OTA update,
-or production record was changed.
+No production records, credentials, Render deployment, EAS configuration, or OTA update were
+changed. This continuation applied one reviewed Supabase migration to add the existing
+`notifications` table to `supabase_realtime`.
 
 ## Application versions
 
@@ -54,7 +55,7 @@ The following completed areas were left unchanged:
 | 1 | Booking Slot Timing Error | Implemented; awaiting manual verification |
 | 2 | Generic User-Facing Error Handling | Implemented; automated tests, lint, and type-check passed |
 | 3 | Customer and Partner Profile Editing | Implemented; automated validation tests passed; awaiting authenticated app verification |
-| 4 | Customer Profile Photo Upload | Implemented locally; migration and Android verification remain |
+| 4 | Customer Profile Photo Upload | Implemented locally; Android verification remains |
 | 5 | Password Reset and Google Account Password | Implemented locally; Supabase redirect configuration and manual verification remain |
 
 ## Priority 2: generic user-facing error handling
@@ -84,11 +85,11 @@ backend tests and TypeScript check passed. Admin API behavior was not changed.
 ## Priority 3: customer and partner profile editing
 
 Added authenticated `PATCH /customer/account` and `PATCH /partner/account` endpoints for name
-updates, plus `PATCH /partner/shops/:id` for a partner's own shop name, description, and text
-address. The backend derives account and owner IDs from the existing signed session and checks
-shop ownership. Updates only touch whitelisted columns.
+updates, plus `PATCH /partner/shops/:id` for a partner's own shop name, description, text address,
+contact phone, and day-wise opening/closing hours. The backend derives account and owner IDs from
+the existing signed session and checks shop ownership. Updates only touch whitelisted columns.
 
-Email and phone remain read-only because the app has no verification flow for changing either.
+Email remains read-only because the app has no verification flow for changing it.
 Partner verification status, shop verification status, ownership, map coordinates, services,
 operating hours, pricing, booking capacity, and existing records are not editable through these
 endpoints. No database migration was required or applied.
@@ -119,15 +120,16 @@ private `customer-avatars` bucket, and saved as a customer-owned path. The app d
 URL; replacing a photo removes the previous object only after the new path is confirmed.
 
 The additive migration `supabase/migrations/20261216100000_customer_profile_photos.sql` creates
-the nullable profile path, private bucket, and per-customer storage policies. It has not been
-applied. The backend validates ownership before persisting a photo path. Expo permission copy is
-configured for gallery and camera; the Android package manifest from Image Picker declares
-`CAMERA`. There is no generated native Android manifest in this worktree to inspect.
+the nullable profile path, private bucket, and per-customer storage policies. Supabase CLI
+inspection verified these are present in the linked production project. The backend validates
+ownership before persisting a photo path. Expo permission copy is configured for gallery and
+camera; the Android package manifest from Image Picker declares `CAMERA`. There is no generated
+native Android manifest in this worktree to inspect.
 
 Verification: frontend lint and TypeScript check passed; backend tests and TypeScript check passed.
-No live Supabase storage, policy, or schema access was used. Apply and verify the migration in a
-safe test project, then test gallery, camera, signed-URL reload, replacement, cleanup, and
-cross-customer isolation on Android before release.
+Production schema, storage bucket, and policy presence were inspected read-only with Supabase CLI.
+Gallery, camera, signed-URL reload, replacement, cleanup, and cross-customer isolation still need
+authenticated Android verification.
 
 ## Priority 5: password recovery and Google account password
 
@@ -293,17 +295,22 @@ now includes closing time, but the deployed backend has not been updated from th
 
 ## Supabase and production safety
 
-- Live Supabase schema, storage policies, redirect allowlist, and email templates were not inspected
-  because this work did not use external/database credentials.
-- No `.env` file or secret value was read or printed.
-- SQL scripts exist for account separation and booking migrations.
-- Backend account and booking tables are described as role-separated and RLS-protected.
-- The customer-avatar migration is prepared but unapplied; no production records, migration,
-  configuration, or live data was changed.
+- Supabase CLI confirmed the linked production project as GroomX
+  (`bujuppfjlzpxedmbsvvb`). Production schema, policies, avatar bucket, and notification tables were
+  inspected with read-only queries.
+- The customer-avatar and notification migrations were already applied remotely. This continuation
+  applied `supabase/migrations/20261216130000_notification_realtime_publication.sql`; Supabase CLI
+  migration history and a read-only publication query confirmed the migration and table membership.
+- `pg_cron` and `pg_net` are available but not installed; no extension or scheduler was enabled.
+- The local `backend/.env` password successfully authenticated Supabase CLI and was not printed.
+  The tracked `backend/.env.example` contains a placeholder.
+- No production application records, configuration secrets, backend deployment, or app release
+  were changed. The single approved database migration updates only Realtime publication membership.
 
 ## Master continuation execution — 2026-12-16
 
-Status: implementation completed locally; migration application and Android delivery require manual/credential verification.
+Status: local implementation remains uncommitted; Render deployment and Android
+delivery/verification remain.
 
 ### Password recovery
 - Status: Implemented locally; awaiting manual Android verification.
@@ -313,24 +320,30 @@ Status: implementation completed locally; migration application and Android deli
 - Actual email delivery, redirect allowlist, SMTP, and physical Android link delivery remain awaiting Supabase configuration verification.
 
 ### Customer profile and photo upload
-- Status: Implemented locally; migration and Android verification remain.
+- Status: Implemented locally; Android verification remains.
 - The account screen provides a visible avatar, initials fallback, and gallery/camera photo selection with preview and upload feedback.
 - Profile photo paths remain stored in `customer-avatars`; the additive migration is in `supabase/migrations/20261216100000_customer_profile_photos.sql`.
-- Live bucket, storage policy, and signed-URL verification are pending.
+- Live bucket and storage policy presence are verified; authenticated Android upload and
+  signed-URL behavior remain pending.
 
 ### Partner profile and shop editing
 - Status: Implemented locally; authenticated ownership verification remains.
-- Partner personal names and shop name, description, and full address are editable through owned-shop endpoints.
+- Partner personal names and shop name, description, full address, contact phone, and opening
+  hours are editable through owned-shop endpoints.
 - Day-wise opening and closing hours are now included in the partner shop update contract and UI.
 - Protected verification, ownership, services, pricing, capacity, and map fields remain non-editable.
 
 ### Notifications
-- Status: Implementation in progress / migration pending.
+- Status: Implemented locally; Render deployment and Android verification remain.
 - Added persistent `notifications` and `push_tokens` tables in `supabase/migrations/20261216120000_groomx_notifications.sql`.
 - Added unique event keys, RLS policies, recipient/booking/read indexes, and backend notification creation for booking requested, confirmed, declined/cancelled, check-in, completion, and no-show events.
-- Added Expo push-token registration and Expo Push API delivery. Foreground banner handling and customer notification inbox/mark-read behavior are implemented.
+- Added Expo push-token registration and Expo Push API delivery. Customer and partner inboxes
+  support read/unread state; selecting an inbox item navigates to its booking when available.
+- Notification listing excludes expired items. Realtime refresh is wired locally, and the
+  production notification table is now included in `supabase_realtime`.
 - Native notification package and Android channel configuration are included in the frontend dependencies and app config.
-- Supabase migration application, EAS credentials, physical Android push delivery, partner inbox UI, and notification tap booking navigation require manual verification.
+- EAS credentials, physical Android push delivery, and notification tap behavior require manual
+  verification.
 
 ### Customer booking cancellation
 - Status: Implemented locally.
@@ -339,27 +352,43 @@ Status: implementation completed locally; migration application and Android deli
 
 ### Supabase verification
 - Supabase CLI confirmed the linked project as GroomX (`bujuppfjlzpxedmbsvvb`) in production.
-- The `SUPABASE_DB_PASSWORD` from `backend/.env` successfully authenticated to the linked production project.
-- A production `db push --dry-run` confirmed three unapplied migrations: the earlier cross-role Auth-link trigger migration, customer profile photos, and notifications. The dry run made no changes.
-- Applying migrations is still deferred because the CLI would include the older cross-role trigger migration as well; inspect production schema/state before applying that pending history.
-- Docker is unavailable for the CLI schema dump workflow.
-- Removed the database-password value from tracked `backend/.env.example`; it now contains only a placeholder. The local `backend/.env` credential was not changed.
-- No migration or production data was changed.
+- Supabase CLI checks confirmed the customer photo and notification schema/policies are present.
+  The notification realtime-publication migration is applied and verified.
+- `pg_cron` and `pg_net` are available but not installed; no production extension or scheduler was
+  changed.
+- The local `backend/.env` password authenticated to Supabase CLI. No credential was printed; the
+  tracked `backend/.env.example` contains only a placeholder.
+- No production application records were changed; only the notification Realtime publication was
+  updated.
+
+### Production route diagnosis
+- A safe unauthenticated GET to `/auth/password` returned `404 Route not found`. Local code
+  supports PATCH and should return 405 for GET; the current Render API therefore lacks the route or
+  the configured service points to older code.
+- `/customer/notifications` and `/partner/notifications` also returned 404. `/customer/account`,
+  `/partner/account`, and `/partner/shops` returned 401 without auth, indicating those account
+  routes exist.
+- The shared frontend previously converted 404 into a generic temporary-service error. Local
+  changes now provide a password endpoint-specific message and sanitized 404 diagnostics.
+- Deploy the intended backend commit to the correct Render service/branch, then verify GET
+  `/auth/password` returns 405 and unauthenticated notification GETs return 401.
 
 ### Validation performed
 - Backend tests: 15 passed.
+- Shared API error tests: 5 passed.
 - Backend TypeScript check: passed.
 - Frontend TypeScript check: passed.
 - Frontend Expo lint: passed.
 - `git diff --check`: passed.
 
 ### Remaining manual requirements
-1. Configure `SUPABASE_DB_PASSWORD` and apply the two additive migrations.
+1. Deploy the intended backend commit to Render and verify the missing password/notification routes.
 2. Add `groomx://auth/reset-password` and deployed web recovery URLs to the Supabase redirect allowlist.
 3. Verify Supabase recovery email template and SMTP delivery.
 4. Build and install a new Android AAB because native notification configuration changed.
 5. Configure EAS/FCM credentials and verify foreground, background, closed-app, and tap behavior.
-6. Exercise authenticated photo upload, partner shop-hours persistence, booking transitions, and notification delivery on Android.
+6. Exercise authenticated photo upload, partner shop-profile persistence, booking transitions, and
+   notification delivery on Android.
 
 ## Deferred features
 

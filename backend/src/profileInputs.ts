@@ -1,3 +1,5 @@
+import { normalizeIndianPhone } from "./identity.ts";
+
 export type ProfileNameUpdate = {
   firstName: string;
   secondName: string;
@@ -7,6 +9,7 @@ export type ProfileNameUpdate = {
 export type PartnerShopProfileUpdate = {
   name: string;
   description: string;
+  phone: string;
   address: string;
   area: string;
   city: string;
@@ -66,7 +69,7 @@ export function parseProfileNameUpdate(value: unknown): ProfileInputResult<Profi
 }
 
 export function parsePartnerShopProfileUpdate(value: unknown): ProfileInputResult<PartnerShopProfileUpdate> {
-  const fields = ["name", "description", "address", "area", "city", "state", "postalCode", "openingHours"];
+  const fields = ["name", "description", "phone", "address", "area", "city", "state", "postalCode", "openingHours"];
   if (
     !isRecord(value) ||
     !containsOnly(value, fields) ||
@@ -79,6 +82,7 @@ export function parsePartnerShopProfileUpdate(value: unknown): ProfileInputResul
   if (
     typeof value.name !== "string" ||
     typeof value.description !== "string" ||
+    typeof value.phone !== "string" ||
     typeof value.address !== "string" ||
     typeof value.area !== "string" ||
     typeof value.city !== "string" ||
@@ -91,6 +95,7 @@ export function parsePartnerShopProfileUpdate(value: unknown): ProfileInputResul
   const update = {
     name: value.name.trim(),
     description: value.description.trim(),
+    phone: normalizeIndianPhone(value.phone),
     address: value.address.trim(),
     area: value.area.trim(),
     city: value.city.trim(),
@@ -121,6 +126,7 @@ export function parsePartnerShopProfileUpdate(value: unknown): ProfileInputResul
     update.name.length < 2 ||
     update.name.length > 100 ||
     update.description.length > 1000 ||
+    !/^[6-9]\d{9}$/.test(update.phone) ||
     update.address.length < 5 ||
     update.address.length > 200 ||
     update.area.length < 2 ||

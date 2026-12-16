@@ -181,6 +181,7 @@ export default function PartnerHomeScreen({
   googleRegistration,
   onRegistrationSubmitted,
   initialPartnerName,
+  onPartnerNameChange,
   initialPartnerToken = "",
   initialMode = "login",
 }: {
@@ -190,6 +191,7 @@ export default function PartnerHomeScreen({
   googleRegistration?: GoogleProfile;
   onRegistrationSubmitted?: () => void | Promise<void>;
   initialPartnerName?: string;
+  onPartnerNameChange?: (name: string) => void;
   initialPartnerToken?: string;
   initialMode?: "login" | "signup" | "application" | "pending";
 }) {
@@ -240,6 +242,10 @@ export default function PartnerHomeScreen({
   const [notifications, setNotifications] = useState<GroomXNotification[]>([]);
   const [notificationsError, setNotificationsError] = useState("");
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+
+  useEffect(() => {
+    if (partnerName) onPartnerNameChange?.(partnerName);
+  }, [onPartnerNameChange, partnerName]);
 
   async function loadShops(accessToken: string) {
     const [shopResult, accountResult] = await Promise.all([
@@ -1530,7 +1536,7 @@ export default function PartnerHomeScreen({
                           </View>
                         ))}
                       <Text style={styles.shopAddress}>
-                          Contact, category, pricing, services, chair capacity, and map location are not changed here.
+                          Category, pricing, services, chair capacity, and map location are not changed here.
                       </Text>
                       <ActionButton
                         title={savingShopDetails ? "Saving..." : "Save shop details"}

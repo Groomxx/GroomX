@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-16
 Branch: `arjun-dev`
-Current commit: `947219f`
+Current commit: `cd31ad8`
 Working tree: contains uncommitted local changes; no commit or push made
 
 ## Development scope
@@ -365,21 +365,18 @@ delivery/verification remain.
   updated.
 
 ### Production route diagnosis
-- A safe unauthenticated GET to `/auth/password` returned `404 Route not found`. Local code
-  supports PATCH and should return 405 for GET; the current Render API therefore lacks the route or
-  the configured service points to older code.
-- `/customer/notifications` and `/partner/notifications` also returned 404. `/customer/account`,
-  `/partner/account`, and `/partner/shops` returned 401 without auth, indicating those account
-  routes exist.
+- The earlier Render deployment on Node 24 failed during startup because Node's strip-only
+  TypeScript runtime does not support a constructor parameter property in `backend/src/login.ts`.
+  The property is now declared and assigned explicitly.
+- Current safe, unauthenticated live probes returned 200 for `/`, 405 for GET `/auth/password`,
+  and 401 for GET `/customer/account/photo` and `/partner/shops`. This confirms the service is
+  responding and those protected/method-specific routes are present; it does not verify
+  authenticated writes.
+- Notification routes were not rechecked in this verification.
 - The shared frontend previously converted 404 into a generic temporary-service error. Local
   changes now provide a password endpoint-specific message and sanitized 404 diagnostics.
-- A subsequent Render deployment on Node 24 failed during startup because Node's strip-only
-  TypeScript runtime does not support a constructor parameter property in
-  `backend/src/login.ts`. The property is now declared and assigned explicitly; the runtime import
-  check, backend tests, and backend type-check pass locally. This fix is uncommitted and has not
-  been redeployed.
-- Deploy the intended backend commit to the correct Render service/branch, then verify GET
-  `/auth/password` returns 405 and unauthenticated notification GETs return 401.
+- The Node 24 startup fix is present in the current repository state. No Render deployment was
+  performed as part of this verification.
 
 ### Validation performed
 - Backend tests: 15 passed.
@@ -390,13 +387,44 @@ delivery/verification remain.
 - `git diff --check`: passed.
 
 ### Remaining manual requirements
-1. Deploy the intended backend commit to Render and verify the missing password/notification routes.
+1. If desired, verify password-reset and notification routes with an authenticated account; only
+   safe unauthenticated/method probes were run here.
 2. Add `groomx://auth/reset-password` and deployed web recovery URLs to the Supabase redirect allowlist.
 3. Verify Supabase recovery email template and SMTP delivery.
 4. Build and install a new Android AAB because native notification configuration changed.
 5. Configure EAS/FCM credentials and verify foreground, background, closed-app, and tap behavior.
-6. Exercise authenticated photo upload, partner shop-profile persistence, booking transitions, and
-   notification delivery on Android.
+6. Exercise authenticated photo upload and partner shop-profile persistence on Android, and
+   complete the login/navigation/background/restart/logout checks below.
+
+## Phase 1 workflow verification
+
+The customer-photo, partner-shop-edit, and partner-session flows were reviewed in code. Changes in
+this phase include the customer photo-save button placement and landing-page avatar, partner
+identity/dashboard navigation on the landing screen, partner-name propagation, partner-state
+cleanup on role changes and logout, and corrected shop-edit helper copy.
+
+- Customer photo upload: implementation is present for gallery/camera selection, preview, upload
+  to the existing private `customer-avatars` bucket, updating the existing customer profile with
+  the image path, signed-URL display, and deleting the previous image only after the replacement
+  path is saved. The visible Save Photo action is now available when a photo is selected. The
+  app root now resolves the saved image path for the landing-page account avatar and refreshes it
+  when the account screen saves a replacement; a failed image load falls back to the default icon.
+  Storage schema and ownership policies were inspected read-only; no authenticated upload or
+  record write was performed.
+- Partner shop editing: implementation is present for loading and editing the existing shop record,
+  supported details/hours/closed days and shop photos. The frontend uses GET/PATCH APIs; backend
+  updates are constrained by shop ID and the authenticated owner. Existing verification/approval
+  fields are not part of the update. Supabase RLS/schema was inspected read-only; no authenticated
+  shop update or persistence-after-restart test was performed.
+- Partner persistence/navigation: native sessions use SecureStore and startup restoration returns
+  the partner to the dashboard. The landing page displays the partner name and its account/menu
+  control opens the dashboard; logout clears the partner session. The custom API token lifetime is
+  24 hours. Physical-device background/restart/login/logout behavior was not tested.
+- Automated checks: backend tests (15), shared API tests (5), backend and frontend TypeScript
+  checks, Expo lint, and `git diff --check` passed.
+- Android verification: not completed. Manual authenticated and device testing remains necessary;
+  no location or map integration was started.
+- No Supabase write, commit, push, deployment, OTA update, or AAB build was performed in this phase.
 
 ## Deferred features
 

@@ -32,9 +32,12 @@ import { useTheme, type AppColors } from "../ui/theme";
 
 type DiscoverScreenProps = {
   customerName: string | null;
+  customerPhotoUrl: string | null;
+  partnerName: string | null;
   onOpenCustomerLogin: () => void;
   onOpenAbout: () => void;
   onOpenAccount: () => void;
+  onOpenPartnerDashboard: () => void;
   onOpenCategory: (category: Category) => void;
   onOpenShop: (shop: Shop) => void;
   shops: Shop[];
@@ -56,9 +59,12 @@ function useDiscoverStyles() {
 
 export function DiscoverScreen({
   customerName,
+  customerPhotoUrl,
+  partnerName,
   onOpenCustomerLogin,
   onOpenAbout,
   onOpenAccount,
+  onOpenPartnerDashboard,
   onOpenCategory,
   onOpenShop,
   shops: shopSource,
@@ -69,6 +75,7 @@ export function DiscoverScreen({
   const styles = useDiscoverStyles();
   const { width } = useWindowDimensions();
   const [aboutHovered, setAboutHovered] = useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const frame = pageWidth(width);
   const inner = contentWidth(width);
   const [query, setQuery] = useState("");
@@ -146,22 +153,40 @@ export function DiscoverScreen({
         >
           <View style={styles.header}>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                customerName
+                  ? "Open customer account"
+                  : partnerName
+                    ? "Open Partner Dashboard"
+                    : undefined
+              }
               style={styles.identity}
-              disabled={!customerName}
-              onPress={onOpenAccount}
+              disabled={!customerName && !partnerName}
+              onPress={customerName ? onOpenAccount : onOpenPartnerDashboard}
             >
               <View style={styles.avatar}>
-                <MaterialCommunityIcons name="account" size={22} color={colors.accent} />
+                {customerName && customerPhotoUrl && failedAvatarUrl !== customerPhotoUrl ? (
+                  <Image
+                    accessibilityLabel="Customer profile photo"
+                    onError={() => setFailedAvatarUrl(customerPhotoUrl)}
+                    resizeMode="cover"
+                    source={{ uri: customerPhotoUrl }}
+                    style={styles.avatarImage}
+                  />
+                ) : (
+                  <MaterialCommunityIcons name="account" size={22} color={colors.accent} />
+                )}
               </View>
               <View>
                 <Text style={styles.welcome}>
-                  {customerName ? "Welcome back" : "GroomX welcomes you"}
+                  {customerName || partnerName ? "Welcome back" : "GroomX welcomes you"}
                 </Text>
-                <Text style={styles.guest}>{customerName ?? "Guest User"}</Text>
+                <Text style={styles.guest}>{customerName ?? partnerName ?? "Guest User"}</Text>
               </View>
             </Pressable>
             <View style={styles.headerActions}>
-              {!customerName ? (
+              {!customerName && !partnerName ? (
                 <Pressable
                   accessibilityRole="button"
                   onPress={onOpenCustomerLogin}
@@ -825,6 +850,12 @@ function createDiscoverStyles(colors: AppColors) {
     borderColor: colors.accent,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
+  },
+  avatarImage: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 21,
   },
   welcome: {
     color: colors.muted,

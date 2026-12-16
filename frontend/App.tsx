@@ -14,6 +14,7 @@ import {
 import { getVerifiedShops } from "./customer/src/data/marketplace";
 import { type TimeSlot } from "./customer/src/data/slots";
 import { getCustomerAccountProfile, type SignedInCustomer } from "./customer/src/data/account";
+import { getCustomerProfilePhotoUrl } from "./customer/src/data/profilePhoto";
 import { ThemeProvider, useTheme } from "./customer/src/ui/theme";
 import { AccountScreen } from "./customer/src/screens/AccountScreen";
 import { AuthScreen } from "./customer/src/screens/AuthScreen";
@@ -57,6 +58,28 @@ function AppRoot() {
   const [signedIn, setSignedIn] = useState(false);
   const [customer, setCustomer] = useState<SignedInCustomer | null>(null);
   const [customerToken, setCustomerToken] = useState("");
+  const [customerPhoto, setCustomerPhoto] = useState<{ token: string; url: string } | null>(null);
+  const customerPhotoRequest = useRef(0);
+  const loadCustomerPhoto = useCallback(async (photoPath: string | null, token: string) => {
+    const request = ++customerPhotoRequest.current;
+    if (!photoPath) {
+      setCustomerPhoto({ token, url: "" });
+      return;
+    }
+    try {
+      const url = await getCustomerProfilePhotoUrl(photoPath);
+      if (customerPhotoRequest.current === request) {
+        setCustomerPhoto({ token, url });
+      }
+    } catch (reason) {
+      if (customerPhotoRequest.current === request) {
+        setCustomerPhoto({ token, url: "" });
+        console.warn("Could not load the customer profile photo for the landing page.", {
+          errorName: reason instanceof Error ? reason.name : "unknown",
+        });
+      }
+    }
+  }, []);
   const [partnerDisplayName, setPartnerDisplayName] = useState("");
   const [partnerInitialToken, setPartnerInitialToken] = useState("");
   const [partnerRegistrationSubmitted, setPartnerRegistrationSubmitted] = useState(false);
@@ -304,6 +327,27 @@ function AppRoot() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    if (customerToken) {
+      void getCustomerAccountProfile(customerToken)
+        .then((profile) => {
+          if (active) void loadCustomerPhoto(profile.photoPath, customerToken);
+        })
+        .catch((reason: unknown) => {
+          if (active) {
+            console.warn("Could not load customer profile details for the landing page photo.", {
+              errorName: reason instanceof Error ? reason.name : "unknown",
+            });
+          }
+        });
+    }
+    return () => {
+      active = false;
+      customerPhotoRequest.current += 1;
+    };
+  }, [customerToken, loadCustomerPhoto]);
+
+  useEffect(() => {
     if (getInitialGoogleCallbackState().error) {
       clearWebGoogleCallbackUrl();
     }
@@ -379,6 +423,9 @@ function AppRoot() {
         if (result.status === "customer") {
           setPartnerOpen(false);
           await deleteSession("groomx-partner-session");
+          setPartnerInitialToken("");
+          setPartnerDisplayName("");
+          setPartnerInitialMode("login");
           await setSession(
             "groomx-customer-session",
             JSON.stringify({ customer: result.customer, token: result.token }),
@@ -394,6 +441,9 @@ function AppRoot() {
           await deleteSession("groomx-customer-session");
           await setSession("groomx-partner-session", result.token);
           if (active) {
+            setCustomer(null);
+            setCustomerToken("");
+            setSignedIn(false);
             setPartnerInitialToken(result.token);
             setPartnerDisplayName(result.partner.name);
             setPartnerInitialMode("login");
@@ -405,6 +455,9 @@ function AppRoot() {
           await deleteSession("groomx-customer-session");
           await setSession("groomx-partner-session", result.token);
           if (active) {
+            setCustomer(null);
+            setCustomerToken("");
+            setSignedIn(false);
             setPartnerInitialToken(result.token);
             setPartnerDisplayName(result.partner.name);
             setGoogleOnboarding({
@@ -422,6 +475,9 @@ function AppRoot() {
         } else if (result.status === "partner_pending") {
           await setSession("groomx-partner-session", result.token);
           if (active) {
+            setCustomer(null);
+            setCustomerToken("");
+            setSignedIn(false);
             setPartnerInitialToken(result.token);
             setPartnerDisplayName(result.partner.name);
             setPartnerInitialMode("pending");
@@ -623,6 +679,9 @@ function AppRoot() {
     setCustomer(null);
     setCustomerToken("");
     setPartnerOpen(false);
+    setPartnerInitialToken("");
+    setPartnerDisplayName("");
+    setPartnerInitialMode("login");
     setPasswordRecovery(null);
     setLoginOpen(true);
   }, []);
@@ -687,6 +746,9 @@ function AppRoot() {
     setSignedIn(false);
     setCustomer(null);
     setCustomerToken("");
+    setPartnerInitialToken("");
+    setPartnerDisplayName("");
+    setPartnerInitialMode("login");
     setAccountOpen(false);
     setSelectedCategory(null);
     setSelectedShop(null);
@@ -699,9 +761,14 @@ function AppRoot() {
   let screen = (
     <DiscoverScreen
       customerName={customer?.name ?? null}
+      customerPhotoUrl={
+        customerPhoto?.token === customerToken ? customerPhoto.url || null : null
+      }
+      partnerName={partnerDisplayName || null}
       onOpenCustomerLogin={() => setLoginOpen(true)}
       onOpenAbout={() => setAboutOpen(true)}
       onOpenAccount={() => setAccountOpen(true)}
+      onOpenPartnerDashboard={() => setPartnerOpen(true)}
       onOpenCategory={openCategory}
       onOpenShop={openShop}
       shops={visibleShops}
@@ -818,6 +885,9 @@ function AppRoot() {
             throw new Error("The selected GroomX role could not be created.");
           }
           await deleteSession("groomx-partner-session");
+          setPartnerInitialToken("");
+          setPartnerDisplayName("");
+          setPartnerInitialMode("login");
           await setSession(
             "groomx-customer-session",
             JSON.stringify({ customer: result.customer, token: result.token }),
@@ -845,6 +915,7 @@ function AppRoot() {
           googleOnboarding?.role === "partner" ? googleOnboarding.profile : undefined
         }
         initialPartnerName={partnerDisplayName}
+        onPartnerNameChange={setPartnerDisplayName}
         onRegistrationSubmitted={async () => {
           setGoogleOnboarding(null);
           setPartnerInitialMode("pending");
@@ -858,7 +929,9 @@ function AppRoot() {
           void getSupabaseClient()?.auth.signOut();
           void deleteSession("groomx-partner-session");
           setPartnerOpen(false);
+          setPartnerInitialToken("");
           setPartnerDisplayName("");
+          setPartnerInitialMode("login");
           setSignedIn(false);
           setCustomer(null);
           setCustomerToken("");
@@ -876,7 +949,17 @@ function AppRoot() {
       />
     );
   } else if (accountOpen && customer) {
-    screen = <AccountScreen customer={customer} customerToken={customerToken} onBack={() => setAccountOpen(false)} onLogout={logout} />;
+    screen = (
+      <AccountScreen
+        customer={customer}
+        customerToken={customerToken}
+        onBack={() => setAccountOpen(false)}
+        onLogout={logout}
+        onProfilePhotoPathChange={(photoPath) =>
+          void loadCustomerPhoto(photoPath, customerToken)
+        }
+      />
+    );
   } else if (loginOpen && !signedIn) {
     screen = (
       <AuthScreen
@@ -913,6 +996,9 @@ function AppRoot() {
         onSuccess={async (result) => {
           if (result.role === "customer") {
             await deleteSession("groomx-partner-session");
+            setPartnerInitialToken("");
+            setPartnerDisplayName("");
+            setPartnerInitialMode("login");
             await setSession(
               "groomx-customer-session",
               JSON.stringify({ customer: result.customer, token: result.token }),

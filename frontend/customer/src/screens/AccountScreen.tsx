@@ -44,6 +44,7 @@ type AccountScreenProps = {
   customerToken: string;
   onBack: () => void;
   onLogout: () => void;
+  onProfilePhotoPathChange: (photoPath: string | null) => void;
 };
 
 function formatBookingDate(value: string): string {
@@ -73,7 +74,13 @@ function bookingStatusLabel(status: CustomerBooking["status"]): string {
   return status.replace(/_/g, " ");
 }
 
-export function AccountScreen({ customer, customerToken, onBack, onLogout }: AccountScreenProps) {
+export function AccountScreen({
+  customer,
+  customerToken,
+  onBack,
+  onLogout,
+  onProfilePhotoPathChange,
+}: AccountScreenProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createAccountStyles(colors), [colors]);
   const [bookings, setBookings] = useState<CustomerBooking[]>([]);
@@ -315,6 +322,7 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
       }
 
       setAccountProfile(updated);
+      onProfilePhotoPathChange(updated.photoPath);
       setProfilePhotoUrl(selectedPhoto.uri);
       setSelectedPhoto(null);
       setPhotoNotice("Profile photo updated.");
@@ -549,6 +557,20 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
               <Text style={styles.heroText}>Your GroomX bookings and account details, all in one place.</Text>
             </View>
           </View>
+          {selectedPhoto ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Save profile photo"
+              disabled={!accountProfile || savingPhoto}
+              onPress={() => void saveProfilePhoto()}
+              style={[styles.photoSaveButton, savingPhoto && styles.profileActionDisabled]}
+            >
+              <Text style={styles.profileActionText}>
+                {savingPhoto ? "Saving photo..." : "Save Photo"}
+              </Text>
+            </Pressable>
+          ) : null}
+          {photoNotice ? <Text style={styles.profileNote}>{photoNotice}</Text> : null}
 
           <View style={styles.sectionHeading}>
             <Text style={styles.sectionTitle}>Booking overview</Text>
@@ -613,19 +635,6 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
             {editingProfile ? (
               <View style={styles.profileForm}>
                 {photoError ? <Text style={styles.error}>{photoError}</Text> : null}
-                {photoNotice ? <Text style={styles.profileNote}>{photoNotice}</Text> : null}
-                {selectedPhoto ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={savingPhoto}
-                    onPress={() => void saveProfilePhoto()}
-                    style={[styles.profileAction, savingPhoto && styles.profileActionDisabled]}
-                  >
-                    <Text style={styles.profileActionText}>
-                      {savingPhoto ? "Uploading photo..." : "Upload profile photo"}
-                    </Text>
-                  </Pressable>
-                ) : null}
                 <TextInput
                   accessibilityLabel="First name"
                   autoCapitalize="words"
@@ -977,6 +986,14 @@ function createAccountStyles(colors: AppColors) {
       justifyContent: "center",
       minHeight: 44,
       paddingHorizontal: 10,
+    },
+    photoSaveButton: {
+      alignItems: "center",
+      backgroundColor: colors.accent,
+      borderRadius: 10,
+      justifyContent: "center",
+      minHeight: 46,
+      paddingHorizontal: 16,
     },
     profileActionSecondary: {
       backgroundColor: colors.surface,

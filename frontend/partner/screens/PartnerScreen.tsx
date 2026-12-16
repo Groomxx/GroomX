@@ -7,6 +7,8 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  type StyleProp,
+  type ViewStyle,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -64,6 +66,50 @@ type ScreenMode = "login" | "signup" | "application" | "pending" | "dashboard" |
 
 const sessionKey = "groomx-partner-session";
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const photoPlaceholderBase = StyleSheet.create({
+  photoPlaceholder: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+}).photoPlaceholder;
+
+function ShopPhotoPreview({
+  uri,
+  style,
+  backgroundColor,
+  iconColor,
+}: {
+  uri: string | null | undefined;
+  style: StyleProp<ViewStyle>;
+  backgroundColor: string;
+  iconColor: string;
+}) {
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const showImage = Boolean(uri) && failedUri !== uri;
+
+  return (
+    <View style={style}>
+      {showImage ? (
+        <Image
+          source={{ uri: uri!, cache: "force-cache" }}
+          resizeMode="cover"
+          onError={() => setFailedUri(uri!)}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : (
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            photoPlaceholderBase,
+            { backgroundColor },
+          ]}
+        >
+          <MaterialCommunityIcons name="storefront-outline" size={36} color={iconColor} />
+        </View>
+      )}
+    </View>
+  );
+}
 
 function createEmptyShop(): ShopApplicationInput {
   return {
@@ -1268,7 +1314,12 @@ export default function PartnerHomeScreen({
                 <Text style={styles.shopAddress}>
                   {item.services.length} services · {item.bookingCapacity} simultaneous appointments · {item.openingHours.filter((hours) => hours.open).length} open days
                 </Text>
-                {item.photoUrl ? <Text style={styles.shopAddress}>Photo: {item.photoUrl}</Text> : null}
+                <ShopPhotoPreview
+                  uri={item.photoUrls[0] ?? item.photoUrl}
+                  style={styles.shopCardPhoto}
+                  backgroundColor={colors.surface}
+                  iconColor={colors.muted}
+                />
                 <ActionButton
                   title="Manage shop"
                   onPress={() => void openShopManagement(item.id)}
@@ -1306,7 +1357,12 @@ export default function PartnerHomeScreen({
                         const photoPath = selectedShop.photoPaths[index];
                         return (
                           <View key={`${photoPath ?? photoUrl}-${index}`} style={styles.photoItem}>
-                            <Image source={{ uri: photoUrl }} style={styles.photoImage} />
+                            <ShopPhotoPreview
+                              uri={photoUrl}
+                              style={styles.photoImage}
+                              backgroundColor={colors.surface}
+                              iconColor={colors.muted}
+                            />
                             {photoPath ? (
                               <Pressable
                                 accessibilityRole="button"
@@ -1320,8 +1376,14 @@ export default function PartnerHomeScreen({
                         );
                       })}
                     </View>
-                  ) : selectedShop.photoUrl ? (
-                    <Image source={{ uri: selectedShop.photoUrl }} style={styles.photoImage} />
+                  ) : null}
+                  {selectedShop.photoUrls.length === 0 ? (
+                    <ShopPhotoPreview
+                      uri={selectedShop.photoUrl}
+                      style={styles.photoImage}
+                      backgroundColor={colors.surface}
+                      iconColor={colors.muted}
+                    />
                   ) : null}
                   <ActionButton
                     title={loading ? "Updating photos..." : `Add photos (${selectedShop.photoPaths.length}/4)`}
@@ -1917,6 +1979,15 @@ function createPartnerStyles(colors: AppColors) {
     height: 96,
     borderRadius: 10,
     backgroundColor: colors.surface,
+    overflow: "hidden",
+  },
+  shopCardPhoto: {
+    width: "100%",
+    height: 152,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    marginVertical: 6,
+    overflow: "hidden",
   },
   removePhotoLink: {
     color: colors.mode === "dark" ? "#F28B82" : "#9B2C2C",

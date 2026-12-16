@@ -3,6 +3,7 @@ import { shopPhotos } from "../data/home";
 import { formatRupees, type Shop } from "../data/shops";
 import { RatingStars } from "./RatingStars";
 import { useTheme } from "../ui/theme";
+import { getBookingPriceBreakdownFromRupees } from "../../../shared/bookingPricing";
 
 type ShopCardProps = {
   shop: Shop;
@@ -41,7 +42,9 @@ export function ShopCard({ shop, showPrice = true, onOpenShop, onOpenReviews }: 
             </Text>
           ) : null}
           {showPrice ? (
-            <Text style={[styles.price, { color: colors.text }]}>From {formatRupees(shop.priceFrom)}</Text>
+            <Text style={[styles.price, { color: colors.text }]}>
+              From {formatRupees(getBookingPriceBreakdownFromRupees(shop.priceFrom).customerTotalPaise / 100)} incl. booking fee
+            </Text>
           ) : null}
         </View>
       </Pressable>

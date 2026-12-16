@@ -82,13 +82,10 @@ export function getSlotStartMinutes(opensAt: number, closesAt: number): number[]
 export function getRemainingCapacityForSlot(
   capacity: number,
   startsAt: Date,
-  endsAt: Date,
   bookings: readonly { starts_at: string; ends_at: string }[],
 ): number {
-  const overlapping = bookings.filter(
-    (booking) =>
-      new Date(booking.starts_at).getTime() < endsAt.getTime() &&
-      new Date(booking.ends_at).getTime() > startsAt.getTime(),
+  const reservationsForSlot = bookings.filter(
+    (booking) => new Date(booking.starts_at).getTime() === startsAt.getTime(),
   ).length;
-  return capacity - overlapping;
+  return Math.max(0, capacity - reservationsForSlot);
 }

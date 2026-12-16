@@ -24,6 +24,7 @@ import {
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
 import { getUserFacingError } from "../../../shared/api";
+import { getBookingPriceBreakdownFromRupees } from "../../../shared/bookingPricing";
 
 type SlotsScreenProps = {
   shop: Shop;
@@ -97,8 +98,10 @@ export function SlotsScreen({
   const [clockNow, setClockNow] = useState(0);
   const paymentRedirected = useRef(false);
   const availabilityRequestId = useRef(0);
+  const bookingRequest = useRef<{ fingerprint: string; idempotencyKey: string } | null>(null);
   const serviceIdsKey = useMemo(() => services.map((service) => service.id).join(","), [services]);
   const totalPrice = availability?.totalPrice ?? services.reduce((total, service) => total + service.price, 0);
+  const priceBreakdown = getBookingPriceBreakdownFromRupees(totalPrice);
   const totalMinutes = availability?.totalMinutes ?? services.reduce((total, service) => total + service.minutes, 0);
   const selectedSlot = availability?.slots.find((slot) => slot.id === heldSlot?.id) ?? null;
   const approvalSecondsLeft = booking?.approvalExpiresAt && clockNow > 0
@@ -166,7 +169,7 @@ export function SlotsScreen({
     }
     const timer = setInterval(() => {
       void loadAvailability(true).then((latest) => {
-        if (latest && heldSlot && !latest.slots.some((slot) => slot.id === heldSlot.id)) {
+        if (latest && heldSlot && !latest.slots.some((slot) => slot.id === heldSlot.id && slot.remainingCapacity > 0)) {
           onHold(null);
         }
       });
@@ -227,16 +230,29 @@ export function SlotsScreen({
       setError("Choose an available appointment time.");
       return;
     }
+    if (selectedSlot?.remainingCapacity === 0) {
+      setError("That time is full. Choose another appointment time.");
+      return;
+    }
     setError("");
     setNotice("");
     setSaving(true);
+    const fingerprint = `${shop.id}|${heldSlot.startsAt}|${serviceIdsKey}`;
+    if (bookingRequest.current?.fingerprint !== fingerprint) {
+      bookingRequest.current = {
+        fingerprint,
+        idempotencyKey: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+      };
+    }
     try {
       const created = await createCustomerBooking(customerToken, {
         shopId: shop.id,
         startsAt: heldSlot.startsAt,
         serviceIds: serviceIdsKey.split(",").filter(Boolean),
         paymentMethod: "pay_at_shop",
+        idempotencyKey: bookingRequest.current.idempotencyKey,
       });
+      bookingRequest.current = null;
       setBooking(created);
       if (created.paymentUrl) {
         try {
@@ -247,7 +263,9 @@ export function SlotsScreen({
         }
       }
     } catch (reason) {
-      setError(getUserFacingError(reason, "Could not create this booking. Please try again."));
+      const message = getUserFacingError(reason, "Could not create this booking. Please try again.");
+      await loadAvailability(true);
+      setError(message);
     } finally {
       setSaving(false);
     }
@@ -282,7 +300,7 @@ export function SlotsScreen({
   async function openTimePicker() {
     setTimePickerOpen(true);
     const latest = await loadAvailability();
-    if (latest && heldSlot && !latest.slots.some((slot) => slot.id === heldSlot.id)) {
+    if (latest && heldSlot && !latest.slots.some((slot) => slot.id === heldSlot.id && slot.remainingCapacity > 0)) {
       onHold(null);
     }
   }
@@ -295,7 +313,7 @@ export function SlotsScreen({
         {services.map((service) => service.name).join(" + ")}
       </Text>
       <Text style={[styles.detail, { color: colors.muted }]}>
-        {totalMinutes} min · {formatRupees(totalPrice)}
+        {totalMinutes} min · {formatRupees(priceBreakdown.customerTotalPaise / 100)} incl. booking fee
       </Text>
 
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Select a date</Text>
@@ -385,15 +403,18 @@ export function SlotsScreen({
       {heldSlot ? (
         <View style={[styles.confirmPanel, { backgroundColor: colors.card }]}>
           <Text style={[styles.confirmedTitle, { color: colors.text }]}>Payment breakdown</Text>
-          <Text style={[styles.note, { color: colors.muted }]}>Service price: {formatRupees(totalPrice)}</Text>
+          <Text style={[styles.note, { color: colors.muted }]}>Partner service price: {formatRupees(totalPrice)}</Text>
           <Text style={[styles.note, { color: colors.muted }]}>
-            GroomX booking fee (30%): {formatRupees(Math.round(totalPrice * 30) / 100)}
+            GroomX booking fee (30%): {formatRupees(priceBreakdown.platformFeePaise / 100)}
           </Text>
           <Text style={[styles.note, { color: colors.muted }]}>
-            Pay directly to salon (70%): {formatRupees(totalPrice - Math.round(totalPrice * 30) / 100)}
+            Pay directly to salon: {formatRupees(totalPrice)}
           </Text>
           <Text style={[styles.confirmedTitle, { color: colors.accent }]}>
-            Amount payable now: {formatRupees(Math.round(totalPrice * 30) / 100)}
+            Customer total: {formatRupees(priceBreakdown.customerTotalPaise / 100)}
+          </Text>
+          <Text style={[styles.confirmedTitle, { color: colors.accent }]}>
+            Amount payable now: {formatRupees(priceBreakdown.platformFeePaise / 100)}
           </Text>
         </View>
       ) : null}
@@ -430,7 +451,7 @@ export function SlotsScreen({
               minute: "2-digit",
               timeZone: "Asia/Kolkata",
             }).format(new Date(booking.startsAt))}
-            {" · "}{formatRupees(booking.totalPrice)}
+            {" · "}{formatRupees((booking.totalPrice * 100 + booking.platformFeePaise) / 100)} total
           </Text>
           {booking.status === "pending_approval" ? (
             <View style={styles.waitingRow}>
@@ -539,7 +560,8 @@ export function SlotsScreen({
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`${slot.label}, ${slot.remainingCapacity} chair${slot.remainingCapacity === 1 ? "" : "s"} left`}
-                      accessibilityState={{ selected }}
+                      accessibilityState={{ selected, disabled: slot.remainingCapacity === 0 }}
+                      disabled={slot.remainingCapacity === 0}
                       onPress={() => {
                         onHold(slot);
                         setBooking(null);
@@ -551,12 +573,13 @@ export function SlotsScreen({
                         {
                           backgroundColor: selected ? colors.pressed : colors.card,
                           borderColor: selected ? colors.accent : colors.line,
+                          opacity: slot.remainingCapacity === 0 ? 0.5 : 1,
                         },
                       ]}
                     >
                       <Text style={[styles.timeOptionLabel, { color: colors.text }]}>{slot.label}</Text>
                       <Text style={[styles.timeOptionAvailability, { color: colors.muted }]}>
-                        {slot.remainingCapacity} chair{slot.remainingCapacity === 1 ? "" : "s"} left
+                        {slot.remainingCapacity === 0 ? "Full" : `${slot.remainingCapacity} chair${slot.remainingCapacity === 1 ? "" : "s"} left`}
                       </Text>
                       {selected ? (
                         <MaterialCommunityIcons name="check" size={20} color={colors.accent} />

@@ -1,6 +1,7 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { supabase } from "./supabase.ts";
 import { createGroomXNotification, type GroomXNotificationType } from "./notifications.ts";
+import { getBookingPriceBreakdown } from "../../frontend/shared/bookingPricing.ts";
 import {
   getIstDateTime,
   getOperatingWindowForDay,
@@ -305,8 +306,8 @@ export async function getAvailability(
     .select("starts_at, ends_at, booking_status, expires_at")
     .eq("shop_id", shopId)
     .in("booking_status", ["confirmed", "pending_payment", "pending_approval"])
-    .lt("starts_at", endsAtDay)
-    .gt("ends_at", startsAtDay);
+    .gte("starts_at", startsAtDay)
+    .lt("starts_at", endsAtDay);
 
   if (error) {
     console.error(`Booking availability lookup failed: ${error.code ?? ""} ${error.message}`);
@@ -321,7 +322,6 @@ export async function getAvailability(
   const slots: Slot[] = [];
   for (const startMinute of getSlotStartMinutes(opensAt, closesAt)) {
     const startsAt = getIstDateTime(dateValue, startMinute);
-    const endsAt = getIstDateTime(dateValue, startMinute + totalMinutes);
     if (startsAt.getTime() <= now) {
       continue;
     }
@@ -329,17 +329,15 @@ export async function getAvailability(
     const remainingCapacity = getRemainingCapacityForSlot(
       shop.booking_capacity,
       startsAt,
-      endsAt,
       active,
     );
-    if (remainingCapacity > 0) {
-      slots.push({
-        startsAt: startsAt.toISOString(),
-        endsAt: endsAt.toISOString(),
-        label: labelTime(startsAt),
-        remainingCapacity,
-      });
-    }
+    const endsAt = getIstDateTime(dateValue, startMinute + totalMinutes);
+    slots.push({
+      startsAt: startsAt.toISOString(),
+      endsAt: endsAt.toISOString(),
+      label: labelTime(startsAt),
+      remainingCapacity,
+    });
   }
 
   return { date: dateValue, totalPrice, totalMinutes, services, slots };
@@ -476,8 +474,67 @@ export async function createBooking(
     startsAt: string;
     serviceIds: string[];
     paymentMethod: BookingPaymentMethod;
+    idempotencyKey?: string;
   },
 ): Promise<BookingDetails> {
+  const idempotencyKey = input.idempotencyKey ?? randomUUID();
+  const priorBooking = await supabase
+    .from("bookings")
+    .select("id, shop_id, starts_at, ends_at, services, total_price, payment_method, payment_status, platform_fee_paise, platform_fee_status, booking_status, expires_at, payment_url")
+    .eq("customer_id", customerId)
+    .eq("idempotency_key", idempotencyKey)
+    .maybeSingle();
+  if (priorBooking.error) {
+    console.error(`Idempotent booking lookup failed: ${priorBooking.error.code ?? ""} ${priorBooking.error.message}`);
+    throw new BookingError("Could not check the existing booking request.", 500);
+  }
+  if (priorBooking.data) {
+    const savedServiceIds = Array.isArray(priorBooking.data.services)
+      ? priorBooking.data.services
+        .filter((service): service is Record<string, unknown> => isRecord(service))
+        .map((service) => service.id)
+      : [];
+    const requestedStart = new Date(input.startsAt);
+    if (
+      priorBooking.data.shop_id !== input.shopId ||
+      !Number.isFinite(requestedStart.getTime()) ||
+      new Date(priorBooking.data.starts_at).getTime() !== requestedStart.getTime() ||
+      priorBooking.data.payment_method !== input.paymentMethod ||
+      savedServiceIds.length !== input.serviceIds.length ||
+      savedServiceIds.some((id, index) => id !== input.serviceIds[index])
+    ) {
+      throw new BookingError("This booking request key was already used for different details.", 409);
+    }
+
+    const shopResult = await supabase
+      .from("partner_shops")
+      .select("name")
+      .eq("id", priorBooking.data.shop_id)
+      .maybeSingle();
+    if (shopResult.error) {
+      console.error(`Idempotent booking shop lookup failed: ${shopResult.error.code ?? ""} ${shopResult.error.message}`);
+      throw new BookingError("Could not load the existing booking details.", 500);
+    }
+    return {
+      id: priorBooking.data.id,
+      shopId: priorBooking.data.shop_id,
+      shopName: shopResult.data?.name ?? "GroomX shop",
+      startsAt: priorBooking.data.starts_at,
+      endsAt: priorBooking.data.ends_at,
+      services: priorBooking.data.services as SelectedService[],
+      totalPrice: priorBooking.data.total_price,
+      paymentMethod: priorBooking.data.payment_method as BookingPaymentMethod,
+      paymentStatus: priorBooking.data.payment_status,
+      platformFeePaise: priorBooking.data.platform_fee_paise,
+      platformFeeStatus: priorBooking.data.platform_fee_status,
+      approvalExpiresAt: priorBooking.data.booking_status === "pending_approval"
+        ? priorBooking.data.expires_at
+        : null,
+      status: priorBooking.data.booking_status as BookingStatus,
+      paymentUrl: priorBooking.data.payment_url,
+    };
+  }
+
   const shop = await getVerifiedShop(input.shopId);
   const customerResult = await supabase
     .from("users")
@@ -514,7 +571,7 @@ export async function createBooking(
     throw new BookingError("The service total must be greater than zero to collect the platform fee.");
   }
   const totalPricePaise = availability.totalPrice * 100;
-  const platformFeePaise = Math.round((totalPricePaise * 30) / 100);
+  const platformFeePaise = getBookingPriceBreakdown(totalPricePaise).platformFeePaise;
   if (platformFeePaise < 100) {
     throw new BookingError("The 30% platform fee must be at least ₹1 to process payment.");
   }
@@ -542,6 +599,7 @@ export async function createBooking(
     p_total_price: availability.totalPrice,
     p_platform_fee_paise: platformFeePaise,
     p_payment_method: "pay_at_shop",
+    p_idempotency_key: idempotencyKey,
   });
   if (error) {
     if (error.message.includes("SLOT_UNAVAILABLE")) {
@@ -594,14 +652,14 @@ export async function createBooking(
       bookingId: booking.id,
       paymentExpiresAt,
       amountPaise: platformFeePaise,
-      description: `${shop.name.slice(0, 40)} | ${availability.services.map((service) => service.name).join(", ").slice(0, 90)} | ${date} ${slot.label} | Fee ₹${(platformFeePaise / 100).toFixed(2)} (30% of ₹${availability.totalPrice}); ₹${(availability.totalPrice - platformFeePaise / 100).toFixed(2)} due at shop`,
+      description: `${shop.name.slice(0, 40)} | ${availability.services.map((service) => service.name).join(", ").slice(0, 90)} | ${date} ${slot.label} | Fee ₹${(platformFeePaise / 100).toFixed(2)} (30% of ₹${availability.totalPrice}); ₹${availability.totalPrice.toFixed(2)} due at shop`,
       notes: {
         services: availability.services.map((service) => service.name).join(", ").slice(0, 255),
         appointment_date: date,
         appointment_time: slot.label,
         service_total_inr: String(availability.totalPrice),
         platform_fee_percent: "30",
-        balance_due_inr: String(availability.totalPrice - platformFeePaise / 100),
+        balance_due_inr: String(availability.totalPrice),
       },
       customer: { name: customerName, email: customerEmail, phone: customerPhone },
     });
@@ -1378,11 +1436,16 @@ export function isBookingRequest(value: unknown): value is {
   startsAt: string;
   serviceIds: string[];
   paymentMethod: BookingPaymentMethod;
+  idempotencyKey?: string;
 } {
   return (
     isRecord(value) &&
     typeof value.shopId === "string" &&
     typeof value.startsAt === "string" &&
+    (value.idempotencyKey === undefined ||
+      (typeof value.idempotencyKey === "string" &&
+        value.idempotencyKey.trim().length > 0 &&
+        value.idempotencyKey.length <= 128)) &&
     Array.isArray(value.serviceIds) &&
     value.serviceIds.every((id) => typeof id === "string") &&
     (value.paymentMethod === "pay_at_shop" || value.paymentMethod === "razorpay")

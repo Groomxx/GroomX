@@ -56,29 +56,108 @@ async function sendExpoPush(
   const uniqueTokens = [...new Set((tokens ?? []).map((row) => row.expo_push_token))];
   if (uniqueTokens.length === 0) return;
 
+  const messages = uniqueTokens.map((to) => ({
+    to,
+    title,
+    body: message,
+    sound: "default",
+    channelId: "groomx-bookings",
+    data,
+  }));
+  let response: Response;
   try {
-    const response = await fetch("https://exp.host/--/api/v2/push/send", {
+    response = await fetch("https://exp.host/--/api/v2/push/send", {
       method: "POST",
       headers: {
         "content-type": "application/json",
         accept: "application/json",
       },
-      body: JSON.stringify(uniqueTokens.map((to) => ({
-        to,
-        title,
-        body: message,
-        sound: "default",
-        channelId: "groomx-bookings",
-        data,
-      }))),
+      body: JSON.stringify(messages),
     });
-    if (!response.ok) {
-      console.error("Expo push delivery request failed:", { status: response.status });
-    }
   } catch (error) {
     console.error("Expo push delivery could not be sent:", {
       errorName: error instanceof Error ? error.name : "unknown",
     });
+    return;
+  }
+  if (!response.ok) {
+    if (response.status === 429 || response.status >= 500) {
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      try {
+        response = await fetch("https://exp.host/--/api/v2/push/send", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+          },
+          body: JSON.stringify(messages),
+        });
+      } catch (error) {
+        console.error("Expo push retry could not be sent:", {
+          errorName: error instanceof Error ? error.name : "unknown",
+        });
+        return;
+      }
+    }
+    if (!response.ok) {
+      console.error("Expo push delivery request failed:", { status: response.status });
+      return;
+    }
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    console.error("Expo push delivery returned unreadable ticket data:", {
+      errorName: error instanceof Error ? error.name : "unknown",
+    });
+    return;
+  }
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    !("data" in payload) ||
+    !Array.isArray(payload.data) ||
+    payload.data.length !== uniqueTokens.length
+  ) {
+    console.error("Expo push delivery returned an unexpected ticket response.");
+    return;
+  }
+
+  for (const [index, ticket] of payload.data.entries()) {
+    if (typeof ticket !== "object" || ticket === null || !("status" in ticket)) {
+      console.error("Expo push delivery returned an invalid ticket.", { tokenIndex: index });
+      continue;
+    }
+    if (ticket.status === "ok") continue;
+
+    const details =
+      "details" in ticket && typeof ticket.details === "object" && ticket.details !== null
+        ? ticket.details
+        : null;
+    const ticketError =
+      details && "error" in details && typeof details.error === "string"
+        ? details.error
+        : "unknown";
+    if (ticketError === "DeviceNotRegistered") {
+      const { error: deactivateError } = await supabase
+        .from("push_tokens")
+        .update({ is_active: false })
+        .eq("user_id", recipientUserId)
+        .eq("role", recipientRole)
+        .eq("expo_push_token", uniqueTokens[index]);
+      if (deactivateError) {
+        console.error("Could not deactivate an invalid Expo push token:", {
+          code: deactivateError.code,
+        });
+      }
+    } else {
+      console.error("Expo push ticket reported a delivery error:", {
+        tokenIndex: index,
+        error: ticketError,
+      });
+    }
   }
 }
 
@@ -122,6 +201,7 @@ export async function createGroomXNotification(input: CreateNotificationInput): 
     input.message,
     {
       bookingId: input.bookingId,
+      recipientRole: input.recipientRole,
       notificationType: input.type,
       ...(input.data ?? {}),
     },

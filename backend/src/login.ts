@@ -189,6 +189,32 @@ export async function getCustomerAccountProfile(userId: string): Promise<Custome
   };
 }
 
+export async function getCustomerProfilePhotoSignedUrl(userId: string): Promise<string | null> {
+  const account = await getCustomerAccountProfile(userId);
+  if (!account.photoPath) {
+    return null;
+  }
+
+  const parsed = parseCustomerProfilePhotoPath(userId, account.photoPath);
+  if ("error" in parsed) {
+    console.error("Stored customer profile photo path is invalid.");
+    throw new Error("Could not load your profile photo.");
+  }
+
+  const { data, error } = await supabase.storage
+    .from("customer-avatars")
+    .createSignedUrl(parsed.value, 60 * 60 * 24);
+  if (error || !data?.signedUrl) {
+    console.error("Customer profile photo signing failed:", {
+      code: error?.name ?? null,
+      status: error?.status ?? null,
+      statusCode: error?.statusCode ?? null,
+    });
+    throw new Error("Could not load your profile photo.");
+  }
+  return data.signedUrl;
+}
+
 async function saveProfileName(
   table: "users" | "partner_accounts",
   userId: string,
@@ -489,5 +515,37 @@ export async function findCustomer(body: LoginBody): Promise<
       phone: row.phone,
     },
     token: createSessionToken(row.id, "customer"),
+  };
+}
+
+export async function restoreAppSession(
+  accessToken: string,
+  role: "customer" | "partner",
+): Promise<{ token: string } | null> {
+  const { data: authData, error: authError } = await supabase.auth.getUser(accessToken);
+  if (authError || !authData.user || !authData.user.email_confirmed_at) {
+    return null;
+  }
+
+  const table = role === "customer" ? "users" : "partner_accounts";
+  const { data: account, error } = await supabase
+    .from(table)
+    .select("id, email, supabase_auth_user_id")
+    .eq("supabase_auth_user_id", authData.user.id)
+    .maybeSingle();
+  if (error) {
+    console.error("Could not restore a signed-in account:", { code: error.code });
+    throw new Error("Could not restore your sign-in. Please try again.");
+  }
+  if (
+    !account ||
+    account.supabase_auth_user_id !== authData.user.id ||
+    normalizeGroomXEmail(account.email) !== normalizeGroomXEmail(authData.user.email ?? "")
+  ) {
+    return null;
+  }
+
+  return {
+    token: createSessionToken(account.id, role === "customer" ? "customer" : "shop_owner"),
   };
 }

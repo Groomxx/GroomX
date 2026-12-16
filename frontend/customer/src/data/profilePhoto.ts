@@ -1,5 +1,6 @@
 import * as ImagePicker from "expo-image-picker";
 import type { ImagePickerAsset } from "expo-image-picker";
+import { apiRequest } from "../../../shared/api";
 import { getSupabaseClient } from "../../../shared/supabase";
 
 const bucketName = "customer-avatars";
@@ -109,19 +110,17 @@ export async function uploadCustomerProfilePhoto(
   return path;
 }
 
-export async function getCustomerProfilePhotoUrl(photoPath: string): Promise<string> {
-  const supabase = getSupabaseClient();
-  if (!supabase) {
-    throw new Error("Profile photo storage is temporarily unavailable. Please try again later.");
+export async function getCustomerProfilePhotoUrl(customerToken: string): Promise<string | null> {
+  const payload = await apiRequest<{ photoUrl?: string | null }>("/customer/account/photo-url", {
+    headers: { authorization: `Bearer ${customerToken}` },
+  }, {
+    operation: "load customer profile photo",
+    fallback: "Could not load your profile photo. Please try again.",
+  });
+  if (typeof payload.photoUrl !== "string" || !payload.photoUrl) {
+    return null;
   }
-  const { data, error } = await supabase.storage
-    .from(bucketName)
-    .createSignedUrl(photoPath, 60 * 60 * 24);
-  if (error || !data?.signedUrl) {
-    console.error("Customer profile photo URL could not be created:", { code: error?.name ?? null });
-    throw new Error("Could not load your profile photo. Please try again.");
-  }
-  return data.signedUrl;
+  return payload.photoUrl;
 }
 
 export async function removeCustomerProfilePhoto(accountId: string, photoPath: string): Promise<void> {

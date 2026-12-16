@@ -87,21 +87,18 @@ test("service duration does not prevent booking at closing", () => {
   }
 });
 
-test("overlapping bookings consume capacity while adjacent bookings do not", () => {
+test("only bookings at the selected start time consume that slot capacity", () => {
   const startsAt = new Date("2026-12-16T16:30:00.000Z");
-  const endsAt = new Date("2026-12-16T17:00:00.000Z");
   const bookings = [
     { starts_at: "2026-12-16T16:00:00.000Z", ends_at: "2026-12-16T16:30:00.000Z" },
     { starts_at: "2026-12-16T16:00:00.000Z", ends_at: "2026-12-16T16:45:00.000Z" },
+    { starts_at: "2026-12-16T16:30:00.000Z", ends_at: "2026-12-16T17:30:00.000Z" },
     { starts_at: "2026-12-16T17:00:00.000Z", ends_at: "2026-12-16T17:30:00.000Z" },
   ];
 
-  assert.equal(getRemainingCapacityForSlot(1, startsAt, endsAt, bookings), 0);
-  assert.equal(
-    getRemainingCapacityForSlot(1, startsAt, endsAt, [bookings[1]]),
-    0,
-  );
-  assert.equal(getRemainingCapacityForSlot(1, startsAt, endsAt, [bookings[0], bookings[2]]), 1);
+  assert.equal(getRemainingCapacityForSlot(1, startsAt, bookings), 0);
+  assert.equal(getRemainingCapacityForSlot(2, startsAt, [bookings[2]]), 1);
+  assert.equal(getRemainingCapacityForSlot(1, startsAt, [bookings[0], bookings[3]]), 1);
 });
 
 test("invalid opening-hour ranges return no slots", () => {

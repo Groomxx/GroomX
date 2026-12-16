@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -182,8 +182,10 @@ export default function PartnerHomeScreen({
   onRegistrationSubmitted,
   initialPartnerName,
   onPartnerNameChange,
+  onPartnerTokenChange,
   initialPartnerToken = "",
   initialMode = "login",
+  initialNotificationTarget = null,
 }: {
   onBack: () => void;
   onLogout?: () => void;
@@ -192,8 +194,10 @@ export default function PartnerHomeScreen({
   onRegistrationSubmitted?: () => void | Promise<void>;
   initialPartnerName?: string;
   onPartnerNameChange?: (name: string) => void;
+  onPartnerTokenChange?: (token: string) => void;
   initialPartnerToken?: string;
   initialMode?: "login" | "signup" | "application" | "pending";
+  initialNotificationTarget?: { shopId: string; bookingId: string } | null;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createPartnerStyles(colors), [colors]);
@@ -201,7 +205,8 @@ export default function PartnerHomeScreen({
   const [mode, setMode] = useState<ScreenMode>(initialMode);
   const [showPasswordScreen, setShowPasswordScreen] = useState(false);
   const [restoring, setRestoring] = useState(initialMode === "login");
-  const [token, setToken] = useState(initialPartnerToken);
+  const [localToken, setLocalToken] = useState(initialPartnerToken);
+  const token = initialPartnerToken || localToken;
   const [shops, setShops] = useState<PartnerShop[]>([]);
   const [partnerAccount, setPartnerAccount] = useState<PartnerAccountProfile | null>(null);
   const [bookings, setBookings] = useState<PartnerBooking[]>([]);
@@ -227,6 +232,8 @@ export default function PartnerHomeScreen({
   const [historyDatePreset, setHistoryDatePreset] = useState("30");
   const [historyDateFrom, setHistoryDateFrom] = useState("");
   const [historyDateTo, setHistoryDateTo] = useState("");
+  const [selectedNotificationBookingId, setSelectedNotificationBookingId] = useState("");
+  const handledNotificationBookingId = useRef("");
   const [partnerName, setPartnerName] = useState(initialPartnerName ?? "");
   const [selectedShopId, setSelectedShopId] = useState("");
   const [editingPartnerProfile, setEditingPartnerProfile] = useState(false);
@@ -265,6 +272,22 @@ export default function PartnerHomeScreen({
       : shopResult.shops.length > 0 ? "pending" : "application");
   }
 
+  const openBookings = useCallback(async (shopId: string) => {
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      const result = await getPartnerBookings(token, shopId);
+      setBookings(result.bookings);
+      setBookingShopId(shopId);
+      setMode("bookings");
+    } catch (reason) {
+      setError(getUserFacingError(reason, "Could not load shop bookings. Please try again."));
+    } finally {
+      setLoading(false);
+    }
+  }, [setBookingShopId, setBookings, setError, setLoading, setMode, setNotice, token]);
+
   useEffect(() => {
     if (googleRegistration || initialMode === "signup" || initialMode === "pending") {
       return;
@@ -284,7 +307,8 @@ export default function PartnerHomeScreen({
           const submissionKey = await loadShopSubmissionKey(accountResult.account.id);
           if (active) {
             setShopSubmissionKey(submissionKey);
-            setToken(savedToken);
+            setLocalToken(savedToken);
+            onPartnerTokenChange?.(savedToken);
             setShops(shopResult.shops);
             setPartnerAccount(accountResult.account);
             setPartnerName([accountResult.account.firstName, accountResult.account.secondName, accountResult.account.lastName]
@@ -319,7 +343,21 @@ export default function PartnerHomeScreen({
     return () => {
       active = false;
     };
-  }, [googleRegistration, initialMode]);
+  }, [googleRegistration, initialMode, onPartnerTokenChange]);
+
+  useEffect(() => {
+    if (
+      !initialNotificationTarget ||
+      !token ||
+      !shops.some((shop) => shop.id === initialNotificationTarget.shopId) ||
+      handledNotificationBookingId.current === initialNotificationTarget.bookingId
+    ) {
+      return;
+    }
+    handledNotificationBookingId.current = initialNotificationTarget.bookingId;
+    setSelectedNotificationBookingId(initialNotificationTarget.bookingId);
+    void openBookings(initialNotificationTarget.shopId);
+  }, [initialNotificationTarget, openBookings, shops, token]);
 
   useEffect(() => {
     if (mode !== "bookings" || !bookingShopId || !token) {
@@ -407,6 +445,7 @@ export default function PartnerHomeScreen({
     }
     const shopId = typeof item.data.shopId === "string" ? item.data.shopId : "";
     if (shopId && shops.some((shop) => shop.id === shopId)) {
+      setSelectedNotificationBookingId(item.bookingId ?? "");
       await openBookings(shopId);
     } else {
       setMode("shops");
@@ -654,7 +693,8 @@ export default function PartnerHomeScreen({
         };
         await setSession(sessionKey, result.token);
         await deleteSession(shopSubmissionStorageKey(submissionOwnerKey));
-        setToken(result.token);
+        setLocalToken(result.token);
+        onPartnerTokenChange?.(result.token);
         setPartnerAccount(account);
         setPartnerName([account.firstName, account.secondName, account.lastName].filter(Boolean).join(" "));
         setPhone(account.phone);
@@ -713,7 +753,8 @@ export default function PartnerHomeScreen({
         await deleteSession(shopSubmissionStorageKey(partnerAccount.id));
         setShopSubmissionKey("");
         await getSupabaseClient()?.auth.signOut();
-        setToken("");
+        setLocalToken("");
+        onPartnerTokenChange?.("");
         await onRegistrationSubmitted?.();
         return;
       }
@@ -828,22 +869,6 @@ export default function PartnerHomeScreen({
     }
   }
 
-  async function openBookings(shopId: string) {
-    setError("");
-    setNotice("");
-    setLoading(true);
-    try {
-      const result = await getPartnerBookings(token, shopId);
-      setBookings(result.bookings);
-      setBookingShopId(shopId);
-      setMode("bookings");
-    } catch (reason) {
-      setError(getUserFacingError(reason, "Could not load shop bookings. Please try again."));
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function changeBookingStatus(
     bookingId: string,
     status: "cancelled" | "completed" | "checked_in" | "no_show" | "approved" | "declined",
@@ -877,7 +902,8 @@ export default function PartnerHomeScreen({
 
   async function signOut() {
     await deleteSession(sessionKey);
-    setToken("");
+    setLocalToken("");
+    onPartnerTokenChange?.("");
     setShops([]);
     setMode("login");
     setNotice("");
@@ -1591,8 +1617,15 @@ export default function PartnerHomeScreen({
             {bookings.length === 0 ? (
               <Text style={styles.shopAddress}>No bookings for this shop yet.</Text>
             ) : null}
-            {bookings.map((booking) => (
-              <View key={booking.id} style={styles.shopCard}>
+            {[...bookings].sort((a, b) =>
+              Number(b.id === selectedNotificationBookingId) - Number(a.id === selectedNotificationBookingId),
+            ).map((booking) => (
+              <View key={booking.id} style={[
+                styles.shopCard,
+                booking.id === selectedNotificationBookingId
+                  ? { borderWidth: 2, borderColor: colors.accent }
+                  : null,
+              ]}>
                 <Text style={styles.shopName}>
                   {new Intl.DateTimeFormat("en-IN", {
                     weekday: "short",

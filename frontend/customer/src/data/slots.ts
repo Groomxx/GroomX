@@ -113,6 +113,7 @@ export async function createCustomerBooking(
     startsAt: string;
     serviceIds: string[];
     paymentMethod: BookingPaymentMethod;
+    idempotencyKey: string;
   },
 ): Promise<CustomerBooking> {
   const result = await apiRequest<{ booking: CustomerBooking }>("/bookings", {

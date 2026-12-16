@@ -45,6 +45,7 @@ type AccountScreenProps = {
   onBack: () => void;
   onLogout: () => void;
   onProfilePhotoPathChange: (photoPath: string | null) => void;
+  initialBookingId?: string | null;
 };
 
 function formatBookingDate(value: string): string {
@@ -80,6 +81,7 @@ export function AccountScreen({
   onBack,
   onLogout,
   onProfilePhotoPathChange,
+  initialBookingId,
 }: AccountScreenProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createAccountStyles(colors), [colors]);
@@ -106,6 +108,11 @@ export function AccountScreen({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<GroomXNotification[]>([]);
   const [notificationsError, setNotificationsError] = useState("");
+  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
+  const [dismissedInitialBookingId, setDismissedInitialBookingId] = useState<string | null>(null);
+  const activeInitialBookingId = initialBookingId && initialBookingId !== dismissedInitialBookingId
+    ? initialBookingId
+    : null;
 
   useEffect(() => {
     let active = true;
@@ -140,9 +147,9 @@ export function AccountScreen({
           setProfilePhotoUrl("");
           setPhotoError("");
           if (result.photoPath) {
-            void getCustomerProfilePhotoUrl(result.photoPath)
+            void getCustomerProfilePhotoUrl(customerToken)
               .then((url) => {
-                if (active) setProfilePhotoUrl(url);
+                if (active) setProfilePhotoUrl(url ?? "");
               })
               .catch((reason: unknown) => {
                 if (active) {
@@ -215,6 +222,12 @@ export function AccountScreen({
     { label: "Completed", value: completedCount, icon: "check-circle-outline" as const },
     { label: "Payment action", value: attentionCount, icon: "credit-card-clock-outline" as const },
   ];
+  const displayedBookings = activeInitialBookingId || selectedBookingId
+    ? [...bookings].sort((a, b) =>
+      Number(b.id === (activeInitialBookingId ?? selectedBookingId)) -
+      Number(a.id === (activeInitialBookingId ?? selectedBookingId)),
+    )
+    : bookings;
   const profileName = accountProfile
     ? [accountProfile.firstName, accountProfile.secondName, accountProfile.lastName].filter(Boolean).join(" ")
     : customer.name;
@@ -334,7 +347,11 @@ export function AccountScreen({
         }
       }
       try {
-        setProfilePhotoUrl(await getCustomerProfilePhotoUrl(uploadedPath));
+        const profilePhotoUrl = await getCustomerProfilePhotoUrl(customerToken);
+        if (!profilePhotoUrl) {
+          throw new Error("Could not load your profile photo. Please try again.");
+        }
+        setProfilePhotoUrl(profilePhotoUrl);
       } catch (reason) {
         setPhotoError(getUserFacingError(reason, "Could not refresh the profile photo preview."));
       }
@@ -360,9 +377,15 @@ export function AccountScreen({
 
   return (
     <Screen>
-      {showBookings ? (
+      {showBookings || activeInitialBookingId ? (
         <>
-          <BackLink label="Dashboard" onPress={() => setShowBookings(false)} />
+          <BackLink
+            label="Dashboard"
+            onPress={() => {
+              setShowBookings(false);
+              if (initialBookingId) setDismissedInitialBookingId(initialBookingId);
+            }}
+          />
           <Text style={styles.bookingPageTitle}>My bookings</Text>
           <Text style={styles.bookingPageSubtitle}>Your appointments, payment details, and booking status.</Text>
           <View style={styles.sectionHeading}>
@@ -380,8 +403,13 @@ export function AccountScreen({
               <Text style={styles.emptyText}>Your appointments will appear here after you book a shop.</Text>
             </View>
           ) : null}
-          {bookings.map((booking) => (
-            <View key={booking.id} style={styles.bookingCard}>
+          {displayedBookings.map((booking) => (
+            <View key={booking.id} style={[
+              styles.bookingCard,
+              booking.id === (activeInitialBookingId ?? selectedBookingId)
+                ? { borderColor: colors.accent, borderWidth: 2 }
+                : null,
+            ]}>
               <View style={styles.bookingHeader}>
                 <View style={styles.shopIcon}>
                   <MaterialCommunityIcons name="storefront-outline" size={21} color={colors.accent} />
@@ -423,7 +451,9 @@ export function AccountScreen({
                     <Text style={styles.paymentNote}>Refund requires support</Text>
                   ) : null}
                 </View>
-                <Text style={styles.totalValue}>{formatRupees(booking.totalPrice)}</Text>
+                <Text style={styles.totalValue}>
+                  {formatRupees(booking.totalPrice + booking.platformFeePaise / 100)}
+                </Text>
               </View>
 
               {booking.razorpayPaymentId || booking.paidAt ? (
@@ -511,6 +541,7 @@ export function AccountScreen({
                   accessibilityRole="button"
                   onPress={() => {
                     setNotificationsOpen(false);
+                    setSelectedBookingId(item.bookingId);
                     setShowBookings(Boolean(item.bookingId));
                   }}
                   style={[styles.detailCard, !item.isRead && { borderColor: colors.accent }]}

@@ -6,6 +6,7 @@ import { ShopReviewsModal } from "../components/ShopReviewsModal";
 import { RatingStars } from "../components/RatingStars";
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
+import { getBookingPriceBreakdownFromRupees } from "../../../shared/bookingPricing";
 
 type ShopScreenProps = {
   shop: Shop;
@@ -41,6 +42,7 @@ export function ShopScreen({
     (service.audiences ?? ["men", "women"]).includes(audience),
   );
   const totalPrice = selectedServices.reduce((total, service) => total + service.price, 0);
+  const customerTotalPaise = getBookingPriceBreakdownFromRupees(totalPrice).customerTotalPaise;
   const totalMinutes = selectedServices.reduce((total, service) => total + service.minutes, 0);
 
   function toggleService(service: Service) {
@@ -151,7 +153,9 @@ export function ShopScreen({
                   <Text style={[styles.serviceName, { color: colors.text }]}>{service.name}</Text>
                   <Text style={[styles.minutes, { color: colors.muted }]}>{service.minutes} min</Text>
                 </View>
-                <Text style={[styles.price, { color: colors.text }]}>{formatRupees(service.price)}</Text>
+                <Text style={[styles.price, { color: colors.text }]}>
+                  {formatRupees(getBookingPriceBreakdownFromRupees(service.price).customerTotalPaise / 100)}
+                </Text>
               </Pressable>
             );
           })}
@@ -160,7 +164,7 @@ export function ShopScreen({
       {selectedServices.length > 0 ? (
         <View style={[styles.selectionSummary, { backgroundColor: colors.card }]}>
           <Text style={[styles.summaryText, { color: colors.text }]}>
-            {selectedServices.length} services · {totalMinutes} min · {formatRupees(totalPrice)}
+            {selectedServices.length} services · {totalMinutes} min · {formatRupees(customerTotalPaise / 100)} incl. booking fee
           </Text>
           <Pressable
             accessibilityRole="button"

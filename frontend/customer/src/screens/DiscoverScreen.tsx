@@ -33,6 +33,7 @@ import { useTheme, type AppColors } from "../ui/theme";
 type DiscoverScreenProps = {
   customerName: string | null;
   customerPhotoUrl: string | null;
+  customerActivitySummary: { unreadNotifications: number; activeBookings: number } | null;
   partnerName: string | null;
   onOpenCustomerLogin: () => void;
   onOpenAbout: () => void;
@@ -60,6 +61,7 @@ function useDiscoverStyles() {
 export function DiscoverScreen({
   customerName,
   customerPhotoUrl,
+  customerActivitySummary,
   partnerName,
   onOpenCustomerLogin,
   onOpenAbout,
@@ -183,6 +185,20 @@ export function DiscoverScreen({
                   {customerName || partnerName ? "Welcome back" : "GroomX welcomes you"}
                 </Text>
                 <Text style={styles.guest}>{customerName ?? partnerName ?? "Guest User"}</Text>
+                {customerName && customerActivitySummary &&
+                (customerActivitySummary.unreadNotifications > 0 || customerActivitySummary.activeBookings > 0) ? (
+                  <Text style={styles.activitySummary}>
+                    {customerActivitySummary.unreadNotifications > 0
+                      ? `${customerActivitySummary.unreadNotifications} unread`
+                      : ""}
+                    {customerActivitySummary.unreadNotifications > 0 && customerActivitySummary.activeBookings > 0
+                      ? " · "
+                      : ""}
+                    {customerActivitySummary.activeBookings > 0
+                      ? `${customerActivitySummary.activeBookings} active booking${customerActivitySummary.activeBookings === 1 ? "" : "s"}`
+                      : ""}
+                  </Text>
+                ) : null}
               </View>
             </Pressable>
             <View style={styles.headerActions}>
@@ -865,6 +881,11 @@ function createDiscoverStyles(colors: AppColors) {
     color: colors.text,
     fontSize: 20,
     fontWeight: "700",
+  },
+  activitySummary: {
+    color: colors.muted,
+    fontSize: 12,
+    fontWeight: "600",
   },
   bell: {
     width: 40,

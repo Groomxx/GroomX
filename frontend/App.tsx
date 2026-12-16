@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StatusBar } from "expo-status-bar";
-import { ActivityIndicator, BackHandler, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, AppState, BackHandler, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import * as Linking from "expo-linking";
 import * as Updates from "expo-updates";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -12,7 +12,7 @@ import {
   type Shop,
 } from "./customer/src/data/shops";
 import { getVerifiedShops } from "./customer/src/data/marketplace";
-import { type TimeSlot } from "./customer/src/data/slots";
+import { getCustomerBookings, type TimeSlot } from "./customer/src/data/slots";
 import { getCustomerAccountProfile, type SignedInCustomer } from "./customer/src/data/account";
 import { getCustomerProfilePhotoUrl } from "./customer/src/data/profilePhoto";
 import { ThemeProvider, useTheme } from "./customer/src/ui/theme";
@@ -39,7 +39,12 @@ import {
   resolveGoogleAccount,
   type GoogleProfile,
 } from "./shared/googleAuth";
-import { registerGroomXPushToken } from "./shared/notifications";
+import {
+  getCustomerNotifications,
+  registerGroomXPushToken,
+  subscribeGroomXNotifications,
+} from "./shared/notifications";
+import { restoreBackendSession } from "./shared/sessionRestore";
 import * as Notifications from "expo-notifications";
 
 export default function App() {
@@ -58,8 +63,19 @@ function AppRoot() {
   const [signedIn, setSignedIn] = useState(false);
   const [customer, setCustomer] = useState<SignedInCustomer | null>(null);
   const [customerToken, setCustomerToken] = useState("");
+  const [customerActivitySummary, setCustomerActivitySummary] = useState<{
+    unreadNotifications: number;
+    activeBookings: number;
+  } | null>(null);
   const [customerPhoto, setCustomerPhoto] = useState<{ token: string; url: string } | null>(null);
+  const [notificationBookingId, setNotificationBookingId] = useState<string | null>(null);
+  const [partnerNotificationTarget, setPartnerNotificationTarget] = useState<{
+    shopId: string;
+    bookingId: string;
+  } | null>(null);
+  const handledNotificationResponse = useRef("");
   const customerPhotoRequest = useRef(0);
+  const customerProfileRequest = useRef(0);
   const loadCustomerPhoto = useCallback(async (photoPath: string | null, token: string) => {
     const request = ++customerPhotoRequest.current;
     if (!photoPath) {
@@ -67,9 +83,9 @@ function AppRoot() {
       return;
     }
     try {
-      const url = await getCustomerProfilePhotoUrl(photoPath);
+      const url = await getCustomerProfilePhotoUrl(token);
       if (customerPhotoRequest.current === request) {
-        setCustomerPhoto({ token, url });
+        setCustomerPhoto({ token, url: url ?? "" });
       }
     } catch (reason) {
       if (customerPhotoRequest.current === request) {
@@ -178,15 +194,42 @@ function AppRoot() {
   }, [partnerInitialToken]);
 
   useEffect(() => {
-    const subscription = Notifications.addNotificationResponseReceivedListener(() => {
-      if (customerToken) {
-        setAccountOpen(true);
-      } else if (partnerInitialToken) {
-        setPartnerOpen(true);
+    function handleResponse(response: Notifications.NotificationResponse) {
+      const requestId = response.notification.request.identifier;
+      if (handledNotificationResponse.current === requestId) return;
+      handledNotificationResponse.current = requestId;
+      const data = response.notification.request.content.data ?? {};
+      const bookingId = typeof data.bookingId === "string" ? data.bookingId : "";
+      const shopId = typeof data.shopId === "string" ? data.shopId : "";
+      const role = data.recipientRole === "partner" ? "partner" : "customer";
+      if (bookingId) {
+        if (role === "customer") {
+          setNotificationBookingId(bookingId);
+          setAccountOpen(true);
+        } else {
+          setPartnerNotificationTarget({ shopId, bookingId });
+          setPartnerOpen(true);
+        }
       }
-    });
+      void Notifications.clearLastNotificationResponseAsync().catch((error: unknown) => {
+        console.warn("Could not clear the handled notification response.", {
+          errorName: error instanceof Error ? error.name : "unknown",
+        });
+      });
+    }
+
+    const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
+    void Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (response) handleResponse(response);
+      })
+      .catch((error: unknown) => {
+        console.warn("Could not read the initial notification response.", {
+          errorName: error instanceof Error ? error.name : "unknown",
+        });
+      });
     return () => subscription.remove();
-  }, [customerToken, partnerInitialToken]);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -305,22 +348,85 @@ function AppRoot() {
     getSession("groomx-customer-session")
       .then(async (saved) => {
         if (!saved) return;
+        let value: { customer: SignedInCustomer; token: string };
         try {
-          const value = JSON.parse(saved) as { customer: SignedInCustomer; token: string };
-          if (active && value.customer && value.token) {
-            try {
-              await getCustomerAccountProfile(value.token);
-            } catch {
-              // A temporary API failure must not invalidate a valid saved session.
-            }
-            if (active) {
-              setSignedIn(true);
-              setCustomer(value.customer);
-              setCustomerToken(value.token);
-            }
+          const parsed: unknown = JSON.parse(saved);
+          if (
+            typeof parsed !== "object" ||
+            parsed === null ||
+            !("customer" in parsed) ||
+            !("token" in parsed) ||
+            typeof parsed.token !== "string" ||
+            typeof parsed.customer !== "object" ||
+            parsed.customer === null ||
+            !("name" in parsed.customer) ||
+            typeof parsed.customer.name !== "string" ||
+            !("email" in parsed.customer) ||
+            typeof parsed.customer.email !== "string" ||
+            !("phone" in parsed.customer) ||
+            typeof parsed.customer.phone !== "string"
+          ) {
+            throw new Error("The stored customer session is malformed.");
           }
+          value = {
+            customer: {
+              name: parsed.customer.name,
+              email: parsed.customer.email,
+              phone: parsed.customer.phone,
+            },
+            token: parsed.token,
+          };
         } catch {
           await deleteSession("groomx-customer-session");
+          return;
+        }
+
+        let sessionToken = value.token;
+        const supabase = getSupabaseClient();
+        if (supabase) {
+          try {
+            const { data, error } = await supabase.auth.getSession();
+            if (error) {
+              console.warn("Could not check the saved customer Supabase session.", {
+                errorName: error.name,
+              });
+            } else if (data.session) {
+              try {
+                sessionToken = await restoreBackendSession(data.session.access_token, "customer");
+                await setSession("groomx-customer-session", JSON.stringify({
+                  customer: value.customer,
+                  token: sessionToken,
+                }));
+              } catch (reason) {
+                console.warn("Customer app-session restoration failed; retaining the saved session.", {
+                  errorName: reason instanceof Error ? reason.name : "unknown",
+                });
+              }
+            }
+          } catch (reason) {
+            console.warn("Could not check the saved customer Supabase session.", {
+              errorName: reason instanceof Error ? reason.name : "unknown",
+            });
+          }
+        }
+        try {
+          await getCustomerAccountProfile(sessionToken);
+        } catch (reason) {
+          console.warn("Could not validate the saved customer app session.", {
+            errorName: reason instanceof Error ? reason.name : "unknown",
+          });
+        }
+        if (active) {
+          setSignedIn(true);
+          setCustomer(value.customer);
+          setCustomerToken(sessionToken);
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          console.warn("Could not read the saved customer sign-in.", {
+            errorName: reason instanceof Error ? reason.name : "unknown",
+          });
         }
       });
     return () => { active = false; };
@@ -328,13 +434,16 @@ function AppRoot() {
 
   useEffect(() => {
     let active = true;
+    const request = ++customerProfileRequest.current;
     if (customerToken) {
       void getCustomerAccountProfile(customerToken)
         .then((profile) => {
-          if (active) void loadCustomerPhoto(profile.photoPath, customerToken);
+          if (active && customerProfileRequest.current === request) {
+            void loadCustomerPhoto(profile.photoPath, customerToken);
+          }
         })
         .catch((reason: unknown) => {
-          if (active) {
+          if (active && customerProfileRequest.current === request) {
             console.warn("Could not load customer profile details for the landing page photo.", {
               errorName: reason instanceof Error ? reason.name : "unknown",
             });
@@ -343,9 +452,66 @@ function AppRoot() {
     }
     return () => {
       active = false;
+      customerProfileRequest.current += 1;
       customerPhotoRequest.current += 1;
     };
   }, [customerToken, loadCustomerPhoto]);
+
+  useEffect(() => {
+    if (!customerToken) return;
+    let active = true;
+    let unsubscribe: () => void = () => undefined;
+    let refreshing = false;
+    const refreshSummary = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const [notificationResult, bookings] = await Promise.all([
+          getCustomerNotifications(customerToken),
+          getCustomerBookings(customerToken),
+        ]);
+        if (active) {
+          setCustomerActivitySummary({
+            unreadNotifications: notificationResult.notifications.filter((item) => !item.isRead).length,
+            activeBookings: bookings.filter((booking) =>
+              ["pending_payment", "pending_approval", "confirmed"].includes(booking.status),
+            ).length,
+          });
+        }
+      } catch (reason) {
+        if (active) {
+          console.warn("Could not load the customer landing-page activity summary.", {
+            errorName: reason instanceof Error ? reason.name : "unknown",
+          });
+        }
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    void refreshSummary();
+    void getCustomerAccountProfile(customerToken)
+      .then((profile) => {
+        if (active) {
+          unsubscribe = subscribeGroomXNotifications(profile.id, () => void refreshSummary());
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) {
+          console.warn("Could not subscribe to customer activity updates.", {
+            errorName: reason instanceof Error ? reason.name : "unknown",
+          });
+        }
+      });
+    const appStateSubscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void refreshSummary();
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+      appStateSubscription.remove();
+    };
+  }, [customerToken]);
 
   useEffect(() => {
     if (getInitialGoogleCallbackState().error) {
@@ -570,11 +736,29 @@ function AppRoot() {
       const savedToken = await getSession("groomx-partner-session");
       if (!savedToken || !active) return;
       const supabase = getSupabaseClient();
-      const { data } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+      let sessionToken = savedToken;
+      const { data, error } = supabase
+        ? await supabase.auth.getSession()
+        : { data: { session: null }, error: null };
+      if (error) {
+        console.warn("Could not check the saved partner Supabase session.", {
+          errorName: error.name,
+        });
+      } else if (data.session) {
+        try {
+          sessionToken = await restoreBackendSession(data.session.access_token, "partner");
+          await setSession("groomx-partner-session", sessionToken);
+        } catch (reason) {
+          console.warn("Partner app-session restoration failed; retaining the saved session.", {
+            errorName: reason instanceof Error ? reason.name : "unknown",
+          });
+        }
+      }
       const providers = data.session?.user.app_metadata.providers ?? [];
       if (data.session?.user.app_metadata.provider === "google" || providers.includes("google")) {
         return;
       }
+      if (!sessionToken || !active) return;
       setPartnerInitialMode("login");
       setPartnerOpen(true);
     }
@@ -585,6 +769,68 @@ function AppRoot() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const supabase = getSupabaseClient();
+    if (!supabase || (!customerToken && !partnerInitialToken)) return;
+    let active = true;
+    let refreshing = false;
+    let lastAttemptAt = 0;
+
+    async function refreshBackendSessions(accessToken: string) {
+      if (!active || refreshing || Date.now() - lastAttemptAt < 60_000) return;
+      refreshing = true;
+      lastAttemptAt = Date.now();
+      try {
+        if (customerToken && customer) {
+          const token = await restoreBackendSession(accessToken, "customer");
+          if (active) {
+            setCustomerToken(token);
+            await setSession("groomx-customer-session", JSON.stringify({ customer, token }));
+          }
+        }
+        if (partnerInitialToken) {
+          const token = await restoreBackendSession(accessToken, "partner");
+          if (active) {
+            setPartnerInitialToken(token);
+            await setSession("groomx-partner-session", token);
+          }
+        }
+      } catch (reason) {
+        if (active) {
+          console.warn("Could not renew an app session from Supabase Auth.", {
+            errorName: reason instanceof Error ? reason.name : "unknown",
+          });
+        }
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    const { data: authSubscription } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "TOKEN_REFRESHED" && session) {
+        void refreshBackendSessions(session.access_token);
+      }
+    });
+    const appStateSubscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      void supabase.auth.getSession().then(({ data, error }) => {
+        if (error) {
+          console.warn("Could not refresh the app session after resuming.", {
+            errorName: error.name,
+          });
+        } else if (data.session) {
+          void refreshBackendSessions(data.session.access_token);
+        }
+      });
+    });
+
+    return () => {
+      active = false;
+      authSubscription.subscription.unsubscribe();
+      appStateSubscription.remove();
+    };
+  }, [customer, customerToken, partnerInitialToken]);
 
   useEffect(() => {
     let active = true;
@@ -756,6 +1002,9 @@ function AppRoot() {
     setSelectedAudience("men");
     setBookingOpen(false);
     setHeldSlot(null);
+    setNotificationBookingId(null);
+    setPartnerNotificationTarget(null);
+    setCustomerActivitySummary(null);
   }
 
   let screen = (
@@ -764,6 +1013,7 @@ function AppRoot() {
       customerPhotoUrl={
         customerPhoto?.token === customerToken ? customerPhoto.url || null : null
       }
+      customerActivitySummary={customerActivitySummary}
       partnerName={partnerDisplayName || null}
       onOpenCustomerLogin={() => setLoginOpen(true)}
       onOpenAbout={() => setAboutOpen(true)}
@@ -905,17 +1155,20 @@ function AppRoot() {
       <PartnerScreen
         onBack={() => {
           setPartnerOpen(false);
+          setPartnerNotificationTarget(null);
           setGoogleOnboarding((current) =>
             current?.role === "partner" ? { ...current, role: null } : current,
           );
         }}
         initialMode={partnerInitialMode}
         initialPartnerToken={partnerInitialToken}
+        initialNotificationTarget={partnerNotificationTarget}
         googleRegistration={
           googleOnboarding?.role === "partner" ? googleOnboarding.profile : undefined
         }
         initialPartnerName={partnerDisplayName}
         onPartnerNameChange={setPartnerDisplayName}
+        onPartnerTokenChange={setPartnerInitialToken}
         onRegistrationSubmitted={async () => {
           setGoogleOnboarding(null);
           setPartnerInitialMode("pending");
@@ -923,18 +1176,21 @@ function AppRoot() {
         }}
         onRequestLogin={() => {
           setPartnerOpen(false);
+          setPartnerNotificationTarget(null);
           setLoginOpen(true);
         }}
         onLogout={() => {
           void getSupabaseClient()?.auth.signOut();
           void deleteSession("groomx-partner-session");
           setPartnerOpen(false);
+          setPartnerNotificationTarget(null);
           setPartnerInitialToken("");
           setPartnerDisplayName("");
           setPartnerInitialMode("login");
           setSignedIn(false);
           setCustomer(null);
           setCustomerToken("");
+          setCustomerActivitySummary(null);
         }}
       />
     );
@@ -953,11 +1209,16 @@ function AppRoot() {
       <AccountScreen
         customer={customer}
         customerToken={customerToken}
-        onBack={() => setAccountOpen(false)}
+        initialBookingId={notificationBookingId}
+        onBack={() => {
+          setAccountOpen(false);
+          setNotificationBookingId(null);
+        }}
         onLogout={logout}
-        onProfilePhotoPathChange={(photoPath) =>
-          void loadCustomerPhoto(photoPath, customerToken)
-        }
+        onProfilePhotoPathChange={(photoPath) => {
+          customerProfileRequest.current += 1;
+          void loadCustomerPhoto(photoPath, customerToken);
+        }}
       />
     );
   } else if (loginOpen && !signedIn) {

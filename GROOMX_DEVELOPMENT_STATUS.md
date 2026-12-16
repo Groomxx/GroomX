@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-16
 Branch: `arjun-dev`
-Current commit: `cd31ad8`
+Current commit: `ddfb17e`
 Working tree: contains uncommitted local changes; no commit or push made
 
 ## Development scope
@@ -435,3 +435,91 @@ The following remain deferred and unchanged:
 - EAS OTA distribution enhancements
 - General deployment improvements
 - Broad deferred regression testing project
+
+## Phase 2 execution update — 2026-12-17
+
+This update supersedes earlier notes above that described overlapping-interval capacity,
+unadjusted customer prices, 24-hour-only session restoration, and the absence of the new
+booking-schema migration.
+
+### Booking capacity and retry safety
+
+- Capacity is now counted for the exact selected appointment start, independent of service
+  duration. The existing shop-row lock still serializes reservations.
+- Full future times are returned with zero capacity and disabled in the customer time picker.
+  Availability refreshes while the picker is open and after booking conflicts.
+- Booking creation includes a client-generated idempotency key. The backend returns the existing
+  booking for retries and rejects key reuse with different booking details.
+- Payment confirmation now takes the shop lock and rechecks the same start-time capacity before
+  moving a paid request to approval. If capacity has been lost, the booking is moved into the
+  existing refund-required flow; no real payment or refund was initiated during this work.
+
+### Pricing
+
+- A shared integer-paise helper calculates the 30% GroomX fee and customer total.
+- Customer shop cards, service listings, booking summaries, payment breakdowns, and booking
+  history show the full customer total. The partner’s original service price is still the amount
+  due at the shop; partner-facing price data is unchanged.
+- Razorpay link text and notes now show the original service price as the at-shop balance rather
+  than subtracting the platform fee from it.
+
+### Session and notification handling
+
+- Added role-aware session restoration. The backend validates persisted Supabase access tokens
+  and issues a new app session; startup and app resume/token refresh attempt renewal without
+  deleting stored credentials on temporary failures.
+- Landing-page customer summary loads unread notifications and active bookings; notification
+  changes refresh it. Push taps open the relevant customer booking or partner shop booking list.
+- Expo push tickets are inspected, permanently invalid device tokens are deactivated, and
+  transient HTTP 429/5xx failures receive one retry. Persisted notifications remain the source of
+  truth.
+
+### Supabase and verification
+
+- Applied `supabase/migrations/20261217100000_booking_slot_idempotency.sql` to the linked GroomX
+  production database using Supabase CLI after explicit approval. It adds the nullable
+  idempotency-key column/index and updates booking reservation/payment RPCs; it does not edit
+  existing booking rows. CLI migration history lists it as applied, and `db push --dry-run`
+  reports the remote database up to date.
+- Backend tests: 18 passed; backend TypeScript check passed.
+- Frontend Expo lint and TypeScript check passed.
+- `git diff --check` passed.
+- Not performed: Android device verification, real payment/refund testing, EAS build, app/backend
+  deployment, OTA publication, commit, or push.
+- Customer cancellation/refund policy remains unchanged because the requested policy for that
+  case was not specified. Real-time capacity is refreshed by polling while the picker is open;
+  no separate slot-change Realtime table was added.
+
+### Customer avatar signed-URL follow-up — 2026-12-16
+
+- The browser response body reports `NoSuchKey` for the avatar key captured in the screenshot.
+- Git history shows the customer-photo helper first appeared in `947219f` with private-bucket
+  signed-URL retrieval; `ddfb17e` added it to the landing-page avatar. Before that, the landing
+  avatar was a static icon. The other successful GET images are public image URLs, not a previous
+  GET implementation for this private customer avatar.
+- Read-only Supabase CLI checks confirm the exact screenshot key matches the customer's current
+  `profile_photo_path` and that the object exists in the private `customer-avatars` bucket. The
+  associated Supabase Auth mapping and object owner match the customer. The object-name/folder
+  checks pass, and the authenticated-only read policy and its execute grant are present.
+- The Storage policy definitions do not explain the error. A `NoSuchKey` response despite the
+  matching object can still occur if the app request lacks the customer's authenticated JWT or
+  uses a different authenticated identity; the live browser request's JWT identity has not been
+  verified. Do not make the bucket public as a workaround.
+- `frontend/App.tsx` includes a guard against stale in-flight profile lookups after a photo-path
+  change, but current production evidence does not establish that race as the cause of this error.
+- To avoid depending on the browser's Supabase Auth token for private-photo reads, photo retrieval
+  now calls authenticated `GET /customer/account/photo-url`. The backend derives the path from the
+  signed-in customer's existing profile, validates ownership, and signs it with the server-only
+  Supabase key. The browser then loads the returned signed URL with GET. This preserves the private
+  bucket and does not expose the service key; the Storage SDK's signing operation itself remains a
+  POST internally.
+- Avatar retrieval remains independent of page rendering: failures are caught, and the landing
+  page uses its default account icon. This Storage error alone does not explain a full white
+  dashboard; the authenticated blank-screen runtime still needs separate console evidence.
+- No avatar records, Storage objects, bucket settings, policies, or migrations were changed.
+- Frontend Expo lint and TypeScript check, 18 backend tests, backend TypeScript check, and
+  `git diff --check`: passed. The local web landing page rendered in a guest session; authenticated
+  photo/restart behavior and Android verification remain pending.
+- The frontend currently targets the Render backend. An unauthenticated probe of
+  `/customer/account/photo-url` returned 404 because this local backend change has not been
+  deployed. No deployment was performed; the user handles deployment separately.

@@ -34,7 +34,9 @@ import {
   findAdmin,
   findCustomer,
   findPartner,
+  restoreAppSession,
   getCustomerAccountProfile,
+  getCustomerProfilePhotoSignedUrl,
   getPartnerAccountProfile,
   updateCustomerAccountProfile,
   updateAccountPasswordFromAuthSession,
@@ -325,6 +327,39 @@ async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<v
   }
 }
 
+async function handleAppSessionRestore(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!allowAuthAttempt(req, res, "session-restore", 30)) {
+    return;
+  }
+  const body = await readBody(
+    req,
+    res,
+    (value): value is { role: "customer" | "partner" } =>
+      isRecord(value) && (value.role === "customer" || value.role === "partner"),
+  );
+  if (!body) {
+    return;
+  }
+  const authorization = req.headers.authorization ?? "";
+  const accessToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  if (!accessToken) {
+    send(res, 401, { error: "Your secure sign-in session is unavailable." });
+    return;
+  }
+
+  try {
+    const restored = await restoreAppSession(accessToken, body.role);
+    if (!restored) {
+      send(res, 401, { error: "Your sign-in session has expired. Please log in again." });
+      return;
+    }
+    send(res, 200, restored);
+  } catch (error) {
+    console.error("App session restoration failed:", error);
+    send(res, 503, { error: "Could not restore your sign-in. Please try again." });
+  }
+}
+
 async function handleGoogleResolve(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const body = await readBody(req, res, (value): value is { accessToken: string; intendedRole?: "partner" } =>
     isRecord(value) &&
@@ -576,6 +611,24 @@ async function handleCustomerProfilePhoto(req: IncomingMessage, res: ServerRespo
   } catch (error) {
     console.error("Customer profile photo could not be updated:", error);
     send(res, 500, { error: "Could not save your profile photo. Please try again." });
+  }
+}
+
+async function handleCustomerProfilePhotoUrl(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const session = customerSession(req, res);
+  if (!session) return;
+  if (req.method !== "GET") {
+    send(res, 405, { error: "Use GET for this endpoint." }, { allow: "GET, OPTIONS" });
+    return;
+  }
+  try {
+    const photoUrl = await getCustomerProfilePhotoSignedUrl(session.userId);
+    send(res, 200, { photoUrl }, { "cache-control": "private, no-store" });
+  } catch (error) {
+    console.error("Customer profile photo URL could not be created:", {
+      errorName: error instanceof Error ? error.name : "unknown",
+    });
+    send(res, 500, { error: "Could not load your profile photo. Please try again." });
   }
 }
 
@@ -1272,8 +1325,20 @@ const server = createServer((req, res) => {
     void handleCustomerProfilePhoto(req, res);
     return;
   }
+  if (path === "/customer/account/photo-url") {
+    void handleCustomerProfilePhotoUrl(req, res);
+    return;
+  }
   if (path === "/auth/password") {
     void handleAccountPassword(req, res);
+    return;
+  }
+  if (path === "/auth/session/restore") {
+    if (req.method !== "POST") {
+      send(res, 405, { error: "Use POST for this endpoint." }, { allow: "POST, OPTIONS" });
+      return;
+    }
+    void handleAppSessionRestore(req, res);
     return;
   }
   if (path === "/customer/notifications") {

@@ -32,6 +32,22 @@
       "expo-video",
       "expo-secure-store",
       [
+        "expo-notifications",
+        {
+          "icon": "./assets/android-icon-foreground.png",
+          "color": "#E6F4FE",
+          "defaultChannel": "groomx-bookings"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow GroomX to choose a profile photo.",
+          "cameraPermission": "Allow GroomX to take a profile photo.",
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-location",
         {
           "locationWhenInUsePermission": "Allow GroomX to pin your shop location."

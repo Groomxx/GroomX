@@ -16,6 +16,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { getUserFacingError } from "../../../shared/api";
 import { heroSlides, professionals, type LookSection } from "../data/home";
 import { searchHome, type HomeSearch } from "../data/search";
 import {
@@ -129,11 +130,7 @@ export function DiscoverScreen({
       setDetectedLocation(locationName);
       setQuery(city?.trim() ?? "");
     } catch (reason) {
-      setLocationError(
-        reason instanceof Error
-          ? reason.message
-          : "Could not detect your location. Please try again or search manually.",
-      );
+      setLocationError(getUserFacingError(reason, "Could not detect your location. Please try again or search manually."));
     } finally {
       setLocationLoading(false);
     }

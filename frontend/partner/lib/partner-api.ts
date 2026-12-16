@@ -1,4 +1,4 @@
-import { API_URL } from "../../shared/api";
+import { apiRequest } from "../../shared/api";
 import { getSupabaseClient } from "../../shared/supabase";
 import type { ImagePickerAsset } from "expo-image-picker";
 import { getShopPhotoMimeType } from "./shop-photos";
@@ -26,6 +26,19 @@ export type PartnerAccountProfile = {
   isVerified: boolean;
   createdAt: string;
   supabaseAuthUserId: string | null;
+};
+
+export type PartnerAccountNameUpdate = {
+  firstName: string;
+  secondName: string;
+  lastName: string;
+};
+
+export type PartnerShopProfileUpdate = Pick<
+  PartnerShop,
+  "name" | "description" | "address" | "area" | "city" | "state" | "postalCode"
+> & {
+  openingHours: PartnerShop["openingHours"];
 };
 
 export type ShopApplicationInput = {
@@ -232,10 +245,6 @@ async function request<T>(
   body?: unknown,
   method?: "GET" | "POST" | "PATCH" | "DELETE",
 ): Promise<T> {
-  if (!API_URL) {
-    throw new Error("Set EXPO_PUBLIC_API_URL to the deployed GroomX API address.");
-  }
-
   const headers: Record<string, string> = {};
   if (body !== undefined) {
     headers["content-type"] = "application/json";
@@ -244,28 +253,14 @@ async function request<T>(
     headers.authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_URL.replace(/\/+$/, "")}${path}`, {
+  return apiRequest<T>(path, {
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
+  }, {
+    operation: "partner API request",
+    fallback: "Could not complete this Partner request. Please try again.",
   });
-
-  let payload: unknown;
-  try {
-    payload = await response.json();
-  } catch {
-    throw new Error("The server returned a response that could not be read.");
-  }
-
-  if (!response.ok) {
-    const message =
-      typeof payload === "object" && payload !== null && "error" in payload && typeof payload.error === "string"
-        ? payload.error
-        : "The request could not be completed.";
-    throw new Error(message);
-  }
-
-  return payload as T;
 }
 
 export function signUpPartner(input: PartnerAccountInput): Promise<SignupEmailVerificationResponse> {
@@ -326,6 +321,26 @@ export function getPartnerAccount(token: string): Promise<{ account: PartnerAcco
   return request<{ account: PartnerAccountProfile }>("/partner/account", token);
 }
 
+export function updatePartnerAccountName(
+  token: string,
+  input: PartnerAccountNameUpdate,
+): Promise<{ account: PartnerAccountProfile }> {
+  return request<{ account: PartnerAccountProfile }>("/partner/account", token, input, "PATCH");
+}
+
+export function updatePartnerShopDetails(
+  token: string,
+  shopId: string,
+  input: PartnerShopProfileUpdate,
+): Promise<{ shop: PartnerShop }> {
+  return request<{ shop: PartnerShop }>(
+    `/partner/shops/${encodeURIComponent(shopId)}`,
+    token,
+    input,
+    "PATCH",
+  );
+}
+
 export async function uploadPartnerShopPhotos(
   token: string,
   account: PartnerAccountProfile,
@@ -371,7 +386,8 @@ export async function uploadPartnerShopPhotos(
         .from("shop-photos")
         .upload(path, image, { contentType: mimeType, upsert: false });
       if (error) {
-        throw new Error(`Could not upload a shop photo: ${error.message}`);
+        console.error("Shop photo upload failed:", { code: error.name });
+        throw new Error("Could not upload a shop photo. Please try again.");
       }
       uploadedPaths.push(path);
       onProgress?.(index + 1, assets.length);

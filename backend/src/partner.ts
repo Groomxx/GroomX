@@ -1,5 +1,6 @@
 import { supabase } from "./supabase.ts";
 import { normalizeIndianPhone } from "./identity.ts";
+import { parsePartnerShopProfileUpdate, type PartnerShopProfileUpdate } from "./profileInputs.ts";
 
 export type ShopApplicationBody = {
   submissionKey?: string;
@@ -146,6 +147,43 @@ function toPartnerShop(row: {
     services: row.services.map((service, index) => ({ id: `${row.id}-service-${index}`, ...service })),
     openingHours: row.opening_hours,
   };
+}
+
+export async function updatePartnerShopProfile(
+  ownerId: string,
+  shopId: string,
+  input: PartnerShopProfileUpdate,
+): Promise<{ shop: PartnerShop } | { error: string }> {
+  const parsed = parsePartnerShopProfileUpdate(input);
+  if ("error" in parsed) {
+    return parsed;
+  }
+  const details = parsed.value;
+  const { data, error } = await supabase
+    .from("partner_shops")
+    .update({
+      name: details.name,
+      description: details.description,
+      address: details.address,
+      area: details.area,
+      city: details.city,
+      state: details.state,
+      postal_code: details.postalCode,
+      opening_hours: details.openingHours,
+    })
+    .eq("id", shopId)
+    .eq("owner_id", ownerId)
+    .select(shopResponseColumns)
+    .maybeSingle();
+
+  if (error) {
+    console.error("Partner shop profile update failed:", { code: error.code ?? null });
+    return { error: "Could not save your shop details. Please try again." };
+  }
+  if (!data) {
+    return { error: "This shop is not available for your Partner account." };
+  }
+  return { shop: toPartnerShop(data) };
 }
 
 export async function createShopApplication(

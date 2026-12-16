@@ -1,4 +1,4 @@
-import { API_URL } from "./account";
+import { apiRequest } from "../../../shared/api";
 
 export type TimeSlot = {
   id: string;
@@ -49,21 +49,6 @@ type AvailabilityResponse = Omit<Availability, "slots"> & {
   slots: Omit<TimeSlot, "id">[];
 };
 
-function apiUrl(): string {
-  if (!API_URL) {
-    throw new Error("Set EXPO_PUBLIC_API_URL to the deployed GroomX API address.");
-  }
-  return API_URL.replace(/\/+$/, "");
-}
-
-async function readResponse<T>(response: Response): Promise<T> {
-  const payload = (await response.json()) as { error?: string };
-  if (!response.ok) {
-    throw new Error(payload.error ?? "The booking request could not be completed.");
-  }
-  return payload as T;
-}
-
 export function bookingDateChoices(count = 7): {
   value: string;
   weekday: string;
@@ -110,8 +95,11 @@ export async function getAvailability(
     date,
     serviceIds: serviceIds.join(","),
   });
-  const response = await fetch(`${apiUrl()}/availability?${query.toString()}`);
-  const result = await readResponse<AvailabilityResponse>(response);
+  const result = await apiRequest<AvailabilityResponse>(
+    `/availability?${query.toString()}`,
+    {},
+    { operation: "load booking availability", fallback: "Could not load available times." },
+  );
   return {
     ...result,
     slots: result.slots.map((slot) => ({ ...slot, id: slot.startsAt })),
@@ -127,22 +115,42 @@ export async function createCustomerBooking(
     paymentMethod: BookingPaymentMethod;
   },
 ): Promise<CustomerBooking> {
-  const response = await fetch(`${apiUrl()}/bookings`, {
+  const result = await apiRequest<{ booking: CustomerBooking }>("/bookings", {
     method: "POST",
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${token}`,
     },
     body: JSON.stringify(input),
+  }, {
+    operation: "create customer booking",
+    fallback: "Could not create this booking. Please try again.",
   });
-  const result = await readResponse<{ booking: CustomerBooking }>(response);
   return result.booking;
 }
 
 export async function getCustomerBookings(token: string): Promise<CustomerBooking[]> {
-  const response = await fetch(`${apiUrl()}/bookings`, {
+  const result = await apiRequest<{ bookings: CustomerBooking[] }>("/bookings", {
     headers: { authorization: `Bearer ${token}` },
+  }, {
+    operation: "load customer bookings",
+    fallback: "Could not load your bookings. Please try again.",
   });
-  const result = await readResponse<{ bookings: CustomerBooking[] }>(response);
   return result.bookings;
+}
+
+export async function cancelCustomerBooking(
+  token: string,
+  bookingId: string,
+): Promise<{ ok: true }> {
+  return apiRequest<{ ok: true }>(`/bookings/${encodeURIComponent(bookingId)}/cancel`, {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+  }, {
+    operation: "cancel customer booking",
+    fallback: "Could not cancel this booking.",
+  });
 }

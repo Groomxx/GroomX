@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { getUserFacingError } from "../../shared/api";
 import { useTheme, type AppColors } from "../../customer/src/ui/theme";
 import {
   getPartnerAnalytics,
@@ -98,7 +99,7 @@ export function PartnerAnalyticsPanel({ token, shops, onBack }: Props) {
       });
       setAnalytics(result);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not load business analytics.");
+      setError(getUserFacingError(reason, "Could not load business analytics. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -111,7 +112,7 @@ export function PartnerAnalyticsPanel({ token, shops, onBack }: Props) {
         if (active) setAnalytics(result);
       })
       .catch((reason) => {
-        if (active) setError(reason instanceof Error ? reason.message : "Could not load business analytics.");
+        if (active) setError(getUserFacingError(reason, "Could not load business analytics. Please try again."));
       })
       .finally(() => {
         if (active) setLoading(false);

@@ -1,5 +1,5 @@
 import { sendSignupConfirmation } from "./authEmail.ts";
-import { hashPassword } from "./passwords.ts";
+import { hashPassword, passwordProblem } from "./passwords.ts";
 import { supabase } from "./supabase.ts";
 import { normalizeGroomXEmail, normalizeIndianPhone } from "./identity.ts";
 
@@ -31,20 +31,6 @@ type SignupResult = {
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const indianPhonePattern = /^[6-9]\d{9}$/;
 
-function passwordProblem(password: string, personal: string[]): string {
-  if (password.length < 8) {
-    return "Password needs at least 8 characters.";
-  }
-  if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
-    return "Password needs uppercase, lowercase, a number, and a symbol.";
-  }
-  const lower = password.toLowerCase();
-  const used = personal.some((part) => part.length >= 3 && lower.includes(part.toLowerCase()));
-  if (used) {
-    return "Password must not include your name, email, or mobile number.";
-  }
-  return "";
-}
 function prepareSignup(body: SignupBody): { values?: SignupValues; problem?: string } {
   const firstName = body.firstName?.trim() ?? "";
   const secondName = body.secondName?.trim() ?? "";

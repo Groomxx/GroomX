@@ -1,13 +1,15 @@
 # GroomX Development Status
 
-Audit date: 2026-12-16
+Last updated: 2026-12-16
 Branch: `arjun-dev`
-Commit: `5b9b1f76c96d2e9ed55283e48e334f629785223e`
-Working tree: clean at audit time
+Current commit: `f752851`
+Working tree: contains local changes for Priorities 2 through 5; no commit or push made
 
-## Audit scope
+## Development scope
 
-This is a read-only codebase audit. No source code, database migration, Supabase configuration, Render configuration, EAS configuration, OTA update, or dependency was changed.
+This handover records the original investigation and subsequent local implementation work.
+No production database, Supabase configuration, Render deployment, EAS configuration, OTA update,
+or production record was changed.
 
 ## Application versions
 
@@ -50,10 +52,107 @@ The following completed areas were left unchanged:
 | Priority | Feature | Status |
 |---|---|---|
 | 1 | Booking Slot Timing Error | Implemented; awaiting manual verification |
-| 2 | Generic User-Facing Error Handling | Partially implemented, with inconsistent raw or infrastructure-derived messages in API layers |
-| 3 | Customer and Partner Profile Editing | Not implemented; account details are currently read-only |
-| 4 | Customer Profile Photo Upload | Not implemented; current photo support is for partner shop photos |
-| 5 | Password Reset and Google Account Password | Not implemented; forgot-password UI is explicitly a placeholder |
+| 2 | Generic User-Facing Error Handling | Implemented; automated tests, lint, and type-check passed |
+| 3 | Customer and Partner Profile Editing | Implemented; automated validation tests passed; awaiting authenticated app verification |
+| 4 | Customer Profile Photo Upload | Implemented locally; migration and Android verification remain |
+| 5 | Password Reset and Google Account Password | Implemented locally; Supabase redirect configuration and manual verification remain |
+
+## Priority 2: generic user-facing error handling
+
+The shared frontend API helper in `frontend/shared/api.ts` maps network, HTTP, malformed-response,
+and infrastructure failures to safe user-facing messages. Customer and partner API clients use
+this helper; safe business validation messages and partner-pending status remain visible. API
+diagnostics log operation, sanitized endpoint, HTTP status, error code, request ID when supplied,
+timestamp, and a local stack without logging request bodies or server error text.
+
+Changed files include:
+
+- `frontend/shared/api.ts`
+- `frontend/shared/googleAuth.ts`
+- `frontend/customer/src/data/account.ts`
+- `frontend/customer/src/data/marketplace.ts`
+- `frontend/customer/src/data/slots.ts`
+- Customer auth, account, discovery, and booking screens
+- Partner API, partner screen, shop application form, and analytics component
+- `backend/src/login.ts`
+- `backend/src/server.ts`
+- `frontend/shared/api.test.mjs`
+
+Verification: 4 shared error-mapping tests passed; frontend lint and TypeScript check passed;
+backend tests and TypeScript check passed. Admin API behavior was not changed.
+
+## Priority 3: customer and partner profile editing
+
+Added authenticated `PATCH /customer/account` and `PATCH /partner/account` endpoints for name
+updates, plus `PATCH /partner/shops/:id` for a partner's own shop name, description, and text
+address. The backend derives account and owner IDs from the existing signed session and checks
+shop ownership. Updates only touch whitelisted columns.
+
+Email and phone remain read-only because the app has no verification flow for changing either.
+Partner verification status, shop verification status, ownership, map coordinates, services,
+operating hours, pricing, booking capacity, and existing records are not editable through these
+endpoints. No database migration was required or applied.
+
+Changed files include:
+
+- `backend/src/profileInputs.ts`
+- `backend/src/profileInputs.test.ts`
+- `backend/src/login.ts`
+- `backend/src/partner.ts`
+- `backend/src/server.ts`
+- `backend/package.json`
+- `frontend/customer/src/data/account.ts`
+- `frontend/customer/src/screens/AccountScreen.tsx`
+- `frontend/partner/lib/partner-api.ts`
+- `frontend/partner/screens/PartnerScreen.tsx`
+
+Verification: profile input tests passed as part of the 15-test backend suite; frontend lint and
+TypeScript check passed; backend TypeScript check passed. Authenticated persistence and ownership
+behavior remain awaiting manual verification because no test database or production records were
+used.
+
+## Priority 4: customer profile photo upload
+
+Added gallery selection and camera capture using the existing Expo Image Picker dependency.
+Selected images are checked for supported type and a 5 MB maximum, previewed, uploaded to the
+private `customer-avatars` bucket, and saved as a customer-owned path. The app displays a signed
+URL; replacing a photo removes the previous object only after the new path is confirmed.
+
+The additive migration `supabase/migrations/20261216100000_customer_profile_photos.sql` creates
+the nullable profile path, private bucket, and per-customer storage policies. It has not been
+applied. The backend validates ownership before persisting a photo path. Expo permission copy is
+configured for gallery and camera; the Android package manifest from Image Picker declares
+`CAMERA`. There is no generated native Android manifest in this worktree to inspect.
+
+Verification: frontend lint and TypeScript check passed; backend tests and TypeScript check passed.
+No live Supabase storage, policy, or schema access was used. Apply and verify the migration in a
+safe test project, then test gallery, camera, signed-URL reload, replacement, cleanup, and
+cross-customer isolation on Android before release.
+
+## Priority 5: password recovery and Google account password
+
+The forgot-password screen now requests a Supabase recovery email using an email address and a
+generic success message. Recovery links target `auth/reset-password` and are handled on cold or
+warm app links. The recovery screen and both customer and partner account dashboards support
+setting a password for email sign-in.
+
+The authenticated backend endpoint validates the Supabase access token, requires a confirmed
+email mapped to exactly one customer or partner account, applies the existing strong-password
+policy, and updates both the existing scrypt password hash and Supabase Auth password. The hash
+write uses compare-and-swap and attempts rollback if the Supabase Auth update fails. The endpoint
+is rate-limited; it does not accept a client-supplied account ID. No database migration or auth
+configuration change was made.
+
+Verification: password policy tests passed; frontend lint and TypeScript check passed; backend
+tests and TypeScript check passed. Email delivery and deep-link recovery were not exercised
+against a live Supabase project.
+
+Before manual testing, add the app recovery redirect (for example
+`groomx://auth/reset-password`) and the deployed web recovery path to the Supabase Auth redirect
+allowlist. Verify the recovery email template uses Supabase's confirmation URL. On Android,
+request a reset, open the email link on the same device, set a password, and verify email/password
+login for customer and partner accounts; also verify Google sign-in still works. No app build,
+OTA, backend deployment, or production setting was changed.
 
 ## Priority 1 investigation report: booking slot timing
 
@@ -192,45 +291,75 @@ The app's default API points at the deployed backend unless `EXPO_PUBLIC_API_URL
 The screenshot's 9:45 PM last slot matches the old duration-limited server response; local source
 now includes closing time, but the deployed backend has not been updated from this workspace.
 
-## Other audit findings
-
-### Priority 2: generic user-facing error handling
-
-The app has centralized `BookingError` responses and many screen-level catches, but API service layers are inconsistent. Several flows display server strings directly and some network catches return development-only instructions. Raw infrastructure or route errors can still reach some screens.
-
-No change was made.
-
-### Priority 3: profile editing
-
-`GET /customer/account` and `GET /partner/account` exist and account details are shown in read-only screens.
-
-No customer or partner update endpoints or edit UI were found for names, phone, email, or account details.
-
-No change was made.
-
-### Priority 4: profile photo upload
-
-Partner shop photo selection and validation exist in `frontend/partner/lib/shop-photos.ts`.
-
-No customer avatar or profile photo upload, storage bucket integration, or profile photo API was found.
-
-No change was made.
-
-### Priority 5: password reset
-
-The login screen includes a Forgot password button and placeholder UI in `frontend/customer/src/screens/AuthScreen.tsx`.
-
-`requestReset()` currently displays “Nothing was sent. Password reset waits until the server exists.” No reset email, reset-link handling, or password-update flow was found.
-
-No change was made.
-
 ## Supabase and production safety
 
-- Live Supabase schema and policies were not inspected because this audit did not use external/database credentials.
+- Live Supabase schema, storage policies, redirect allowlist, and email templates were not inspected
+  because this work did not use external/database credentials.
 - No `.env` file or secret value was read or printed.
 - SQL scripts exist for account separation and booking migrations.
 - Backend account and booking tables are described as role-separated and RLS-protected.
-- No migration or live data was changed.
+- The customer-avatar migration is prepared but unapplied; no production records, migration,
+  configuration, or live data was changed.
+
+## Master continuation execution — 2026-12-16
+
+Status: implementation completed locally; migration application and Android delivery require manual/credential verification.
+
+### Password recovery
+- Status: Implemented locally; awaiting manual Android verification.
+- The recovery client now handles both Supabase PKCE `code` callbacks and Android hash-based `access_token` / `refresh_token` recovery sessions.
+- The existing deep-link scheme is `groomx://auth/reset-password`, and the route is handled for cold and warm starts.
+- Backend password updates remain protected by access-token validation, strong-password checks, and account mapping.
+- Actual email delivery, redirect allowlist, SMTP, and physical Android link delivery remain awaiting Supabase configuration verification.
+
+### Customer profile and photo upload
+- Status: Implemented locally; migration and Android verification remain.
+- The account screen provides a visible avatar, initials fallback, and gallery/camera photo selection with preview and upload feedback.
+- Profile photo paths remain stored in `customer-avatars`; the additive migration is in `supabase/migrations/20261216100000_customer_profile_photos.sql`.
+- Live bucket, storage policy, and signed-URL verification are pending.
+
+### Partner profile and shop editing
+- Status: Implemented locally; authenticated ownership verification remains.
+- Partner personal names and shop name, description, and full address are editable through owned-shop endpoints.
+- Day-wise opening and closing hours are now included in the partner shop update contract and UI.
+- Protected verification, ownership, services, pricing, capacity, and map fields remain non-editable.
+
+### Notifications
+- Status: Implementation in progress / migration pending.
+- Added persistent `notifications` and `push_tokens` tables in `supabase/migrations/20261216120000_groomx_notifications.sql`.
+- Added unique event keys, RLS policies, recipient/booking/read indexes, and backend notification creation for booking requested, confirmed, declined/cancelled, check-in, completion, and no-show events.
+- Added Expo push-token registration and Expo Push API delivery. Foreground banner handling and customer notification inbox/mark-read behavior are implemented.
+- Native notification package and Android channel configuration are included in the frontend dependencies and app config.
+- Supabase migration application, EAS credentials, physical Android push delivery, partner inbox UI, and notification tap booking navigation require manual verification.
+
+### Customer booking cancellation
+- Status: Implemented locally.
+- Customer cancellation is restricted to pending or confirmed appointments, and updates the booking through an authorized backend endpoint.
+- The partner receives a cancellation notification after a successful status update.
+
+### Supabase verification
+- Supabase CLI confirmed the linked project as GroomX (`bujuppfjlzpxedmbsvvb`) in production.
+- The `SUPABASE_DB_PASSWORD` from `backend/.env` successfully authenticated to the linked production project.
+- A production `db push --dry-run` confirmed three unapplied migrations: the earlier cross-role Auth-link trigger migration, customer profile photos, and notifications. The dry run made no changes.
+- Applying migrations is still deferred because the CLI would include the older cross-role trigger migration as well; inspect production schema/state before applying that pending history.
+- Docker is unavailable for the CLI schema dump workflow.
+- Removed the database-password value from tracked `backend/.env.example`; it now contains only a placeholder. The local `backend/.env` credential was not changed.
+- No migration or production data was changed.
+
+### Validation performed
+- Backend tests: 15 passed.
+- Backend TypeScript check: passed.
+- Frontend TypeScript check: passed.
+- Frontend Expo lint: passed.
+- `git diff --check`: passed.
+
+### Remaining manual requirements
+1. Configure `SUPABASE_DB_PASSWORD` and apply the two additive migrations.
+2. Add `groomx://auth/reset-password` and deployed web recovery URLs to the Supabase redirect allowlist.
+3. Verify Supabase recovery email template and SMTP delivery.
+4. Build and install a new Android AAB because native notification configuration changed.
+5. Configure EAS/FCM credentials and verify foreground, background, closed-app, and tap behavior.
+6. Exercise authenticated photo upload, partner shop-hours persistence, booking transitions, and notification delivery on Android.
 
 ## Deferred features
 

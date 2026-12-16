@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { supabase } from "./supabase.ts";
+import { createGroomXNotification, type GroomXNotificationType } from "./notifications.ts";
 import {
   getIstDateTime,
   getOperatingWindowForDay,
@@ -209,6 +210,75 @@ function labelTime(date: Date): string {
     hour12: true,
     timeZone: "Asia/Kolkata",
   }).format(date);
+}
+
+async function notifyBookingParty(
+  bookingId: string,
+  target: "customer" | "partner",
+  type: GroomXNotificationType,
+  title: string,
+  message: string,
+): Promise<void> {
+  const { data, error } = await supabase
+    .from("bookings")
+    .select("id, customer_id, shop_id, starts_at, services")
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (error || !data) {
+    console.error("Booking notification context lookup failed:", { code: error?.code ?? null });
+    return;
+  }
+  const [shopResult, customerResult] = await Promise.all([
+    supabase
+      .from("partner_shops")
+      .select("name, owner_id")
+      .eq("id", data.shop_id)
+      .maybeSingle(),
+    supabase
+      .from("users")
+      .select("first_name, second_name, last_name")
+      .eq("id", data.customer_id)
+      .maybeSingle(),
+  ]);
+  if (shopResult.error || customerResult.error) {
+    console.error("Booking notification recipient lookup failed:", {
+      shopCode: shopResult.error?.code ?? null,
+      customerCode: customerResult.error?.code ?? null,
+    });
+    return;
+  }
+  const recipientUserId = target === "customer" ? data.customer_id : shopResult.data?.owner_id;
+  if (!recipientUserId) return;
+
+  const appointmentTime = labelTime(new Date(data.starts_at));
+  const serviceNames = Array.isArray(data.services)
+    ? data.services
+        .map((service) => isRecord(service) && typeof service.name === "string" ? service.name : "")
+        .filter(Boolean)
+        .join(", ")
+    : "";
+  await createGroomXNotification({
+    recipientUserId,
+    recipientRole: target,
+    bookingId,
+    eventKey: `${bookingId}:${type}`,
+    type,
+    title,
+    message,
+    data: {
+      bookingId,
+      shopId: data.shop_id,
+      shopName: shopResult.data?.name ?? "GroomX shop",
+      customerName: customerResult.data
+        ? [customerResult.data.first_name, customerResult.data.second_name, customerResult.data.last_name]
+            .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+            .join(" ")
+        : "",
+      startsAt: data.starts_at,
+      appointmentTime,
+      services: serviceNames,
+    },
+  });
 }
 
 export async function getAvailability(
@@ -699,6 +769,13 @@ export async function processRazorpayWebhook(rawBody: Buffer, signature: string)
   if (result !== "confirmed" && result !== "approval_pending") {
     throw new BookingError("Could not confirm the paid booking.", 500);
   }
+  await notifyBookingParty(
+    bookingId,
+    "partner",
+    "booking_requested",
+    "New Booking Request",
+    "A customer has requested an appointment.",
+  );
 }
 
 async function expirePendingBookings(shopId?: string, customerId?: string): Promise<void> {
@@ -832,6 +909,53 @@ export async function listCustomerBookings(customerId: string): Promise<BookingD
     paidAt: booking.paid_at ?? null,
     razorpayPaymentId: booking.razorpay_payment_id ?? null,
   }));
+}
+
+export async function cancelCustomerBooking(customerId: string, bookingId: string): Promise<void> {
+  const { data: current, error: lookupError } = await supabase
+    .from("bookings")
+    .select("id, booking_status, payment_method, payment_status")
+    .eq("id", bookingId)
+    .eq("customer_id", customerId)
+    .maybeSingle();
+  if (lookupError) {
+    throw new BookingError("Could not load this booking.", 500);
+  }
+  if (!current) {
+    throw new BookingError("This booking was not found for your account.", 404);
+  }
+  if (!["pending_payment", "pending_approval", "confirmed"].includes(current.booking_status)) {
+    throw new BookingError("This appointment can no longer be cancelled.", 409);
+  }
+
+  const paymentStatus =
+    current.payment_method === "razorpay" && current.payment_status === "paid"
+      ? "refund_required"
+      : current.payment_status;
+  const { data, error } = await supabase
+    .from("bookings")
+    .update({
+      booking_status: "cancelled",
+      payment_status: paymentStatus,
+    })
+    .eq("id", bookingId)
+    .eq("customer_id", customerId)
+    .in("booking_status", ["pending_payment", "pending_approval", "confirmed"])
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    throw new BookingError("Could not cancel this booking.", 500);
+  }
+  if (!data) {
+    throw new BookingError("The appointment state changed. Refresh and try again.", 409);
+  }
+  await notifyBookingParty(
+    bookingId,
+    "partner",
+    "booking_cancelled",
+    "Booking Cancelled",
+    "The customer cancelled an appointment.",
+  );
 }
 
 export async function listPartnerBookings(ownerId: string, shopId: string): Promise<BookingDetails[]> {
@@ -1074,6 +1198,21 @@ export async function respondToPartnerBooking(
       paymentId,
       amountPaise,
     });
+    await notifyBookingParty(
+      bookingId,
+      "customer",
+      "booking_declined",
+      "Booking Declined",
+      "The partner could not accept this appointment.",
+    );
+  } else {
+    await notifyBookingParty(
+      bookingId,
+      "customer",
+      "booking_confirmed",
+      "Booking Confirmed",
+      "Your appointment has been confirmed.",
+    );
   }
 }
 
@@ -1143,6 +1282,15 @@ export async function updatePartnerBooking(
   if (!data) {
     throw new BookingError("The appointment state changed. Refresh and try again.", 409);
   }
+  await notifyBookingParty(
+    bookingId,
+    "customer",
+    status === "completed" ? "service_completed" : "booking_cancelled",
+    status === "completed" ? "Service Completed" : "Booking Cancelled",
+    status === "completed"
+      ? "Your appointment has been marked as completed. Thank you for choosing GroomX!"
+      : "The partner cancelled this appointment.",
+  );
 }
 
 export async function checkInPartnerBooking(ownerId: string, bookingId: string): Promise<void> {
@@ -1165,6 +1313,13 @@ export async function checkInPartnerBooking(ownerId: string, bookingId: string):
   if (!data) {
     throw new BookingError("Only a confirmed appointment can be checked in.", 409);
   }
+  await notifyBookingParty(
+    bookingId,
+    "customer",
+    "customer_arrived",
+    "Customer Arrived",
+    "The partner has recorded your arrival.",
+  );
 }
 
 export async function markPartnerBookingNoShow(ownerId: string, bookingId: string): Promise<void> {
@@ -1188,6 +1343,13 @@ export async function markPartnerBookingNoShow(ownerId: string, bookingId: strin
   if (!data) {
     throw new BookingError("Only a confirmed appointment can be marked as no-show.", 409);
   }
+  await notifyBookingParty(
+    bookingId,
+    "customer",
+    "booking_no_show",
+    "Booking Marked No-Show",
+    "This appointment was marked as no-show.",
+  );
 }
 
 export async function markPartnerBookingPaid(ownerId: string, bookingId: string): Promise<void> {

@@ -4,10 +4,12 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
 import { loginAccount, saveSignup, type SignedInCustomer } from "../data/account";
+import { getUserFacingError } from "../../../shared/api";
 import { logInAdmin } from "../../../admin/lib/admin-api";
 import { logInPartner, PARTNER_PENDING_ERROR } from "../../../partner/lib/partner-api";
 import { normalizeIndianPhone } from "../../../shared/identity";
 import { getSupabaseClient } from "../../../shared/supabase";
+import { requestAccountPasswordReset } from "../data/password";
 import {
   beginGoogleSignIn,
   registerGoogleProfile,
@@ -106,7 +108,7 @@ export function AuthScreen({
     try {
       await onSuccess(result);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not save the sign-in session.");
+      setError(getUserFacingError(reason, "Could not save your sign-in session. Please try again."));
     }
   }
 
@@ -213,7 +215,7 @@ export function AuthScreen({
       }
       await completeSignIn({ role: "customer", customer: result.customer, token: result.token });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not save your account.");
+      setError(getUserFacingError(reason, "Could not save your account. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -229,7 +231,7 @@ export function AuthScreen({
         setNotice("Google Sign-In was cancelled. You can continue with another login method.");
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not complete Google Sign-In.");
+      setError(getUserFacingError(reason, "Could not complete Google Sign-In. Please try again."));
     } finally {
       setGoogleLoading(false);
     }
@@ -297,7 +299,7 @@ export function AuthScreen({
         });
         matches.push({ role: "partner", token: partner.token });
       } catch (reason) {
-        failures.push(reason instanceof Error ? reason.message : "Could not log in to the partner account.");
+        failures.push(getUserFacingError(reason, "Could not log in to the Partner account."));
       }
 
       if (emailOk) {
@@ -329,16 +331,24 @@ export function AuthScreen({
     }
   }
 
-  function requestReset() {
-    const digits = resetContact.replace(/\D/g, "");
-    const looksLikeEmail = emailPattern.test(resetContact.trim());
-    if (digits.length < 10 && !looksLikeEmail) {
+  async function requestReset() {
+    const emailValue = resetContact.trim().toLowerCase();
+    if (!emailPattern.test(emailValue)) {
       setNotice("");
-      setError("Enter the mobile number or email on the account.");
+      setError("Enter the email address on your account.");
       return;
     }
     setError("");
-    setNotice("Nothing was sent. Password reset waits until the server exists.");
+    setSaving(true);
+    try {
+      await requestAccountPasswordReset(emailValue);
+      setNotice("If an account exists for this email, password reset instructions will be sent.");
+    } catch (reason) {
+      setNotice("");
+      setError(getUserFacingError(reason, "Could not send reset instructions. Please try again later."));
+    } finally {
+      setSaving(false);
+    }
   }
 
   const signup = mode === "signup";
@@ -357,21 +367,28 @@ export function AuthScreen({
         />
         <Text style={[styles.title, { color: colors.text }]}>Forgot password</Text>
         <Text style={[styles.subtitle, { color: colors.muted }]}>
-          Enter the mobile number or email on the account. No reset message is sent yet.
+          Enter the email address on your account. We&apos;ll send a secure link if an account matches.
         </Text>
         <TextInput
           value={resetContact}
           onChangeText={setResetContact}
-          placeholder="Mobile or email"
+          placeholder="Email"
           placeholderTextColor={colors.muted}
           autoCapitalize="none"
-          keyboardType="default"
+          keyboardType="email-address"
           style={inputStyle}
         />
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {notice ? <Text style={[styles.notice, { color: colors.muted }]}>{notice}</Text> : null}
-        <Pressable onPress={requestReset} style={[styles.button, { backgroundColor: colors.accent }]}>
-          <Text style={[styles.buttonText, { color: colors.accentText }]}>Continue</Text>
+        <Pressable
+          accessibilityRole="button"
+          disabled={saving}
+          onPress={() => void requestReset()}
+          style={[styles.button, { backgroundColor: colors.accent }]}
+        >
+          <Text style={[styles.buttonText, { color: colors.accentText }]}>
+            {saving ? "Sending..." : "Continue"}
+          </Text>
         </Pressable>
       </Screen>
     );

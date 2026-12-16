@@ -23,6 +23,7 @@ import {
 } from "../data/slots";
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
+import { getUserFacingError } from "../../../shared/api";
 
 type SlotsScreenProps = {
   shop: Shop;
@@ -122,7 +123,7 @@ export function SlotsScreen({
       return result;
     } catch (reason: unknown) {
       if (requestId === availabilityRequestId.current) {
-        setError(reason instanceof Error ? reason.message : "Could not load live availability.");
+        setError(getUserFacingError(reason, "Could not load available times. Please try again."));
       }
       return null;
     } finally {
@@ -145,7 +146,7 @@ export function SlotsScreen({
       })
       .catch((reason: unknown) => {
         if (active && requestId === availabilityRequestId.current) {
-          setError(reason instanceof Error ? reason.message : "Could not load live availability.");
+          setError(getUserFacingError(reason, "Could not load available times. Please try again."));
         }
       })
       .finally(() => {
@@ -198,7 +199,7 @@ export function SlotsScreen({
         }
       } catch (reason) {
         if (active) {
-          setError(reason instanceof Error ? reason.message : "Could not check the booking status.");
+          setError(getUserFacingError(reason, "Could not check the booking status. Please try again."));
         }
       } finally {
         checking = false;
@@ -246,7 +247,7 @@ export function SlotsScreen({
         }
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not create this booking.");
+      setError(getUserFacingError(reason, "Could not create this booking. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -272,7 +273,7 @@ export function SlotsScreen({
         }
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not refresh payment status.");
+      setError(getUserFacingError(reason, "Could not refresh payment status. Please try again."));
     } finally {
       setSaving(false);
     }

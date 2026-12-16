@@ -12,10 +12,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import type { ImagePickerAsset } from "expo-image-picker";
+import { getUserFacingError } from "../../shared/api";
 import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
 import { getSupabaseClient } from "../../shared/supabase";
 import { ShopApplicationForm } from "../components/ShopApplicationForm";
 import { PartnerAnalyticsPanel } from "../components/PartnerAnalytics";
+import { PasswordUpdateScreen } from "../../customer/src/screens/PasswordUpdateScreen";
 import { PARTNER_TERMS_VERSION } from "../lib/partner-terms";
 import { dummyReviewsForShop } from "../lib/dummy-reviews";
 import { useTheme, type AppColors } from "../../customer/src/ui/theme";
@@ -32,12 +34,16 @@ import {
   markPartnerBookingPaid,
   signUpPartner,
   deleteIncompletePartnerShop,
+  updatePartnerAccountName,
+  updatePartnerShopDetails,
   submitShopApplication,
   submitGoogleShopApplication,
   updatePartnerShopPhotos,
   uploadPartnerShopPhotos,
   PARTNER_PENDING_ERROR,
+  type PartnerAccountNameUpdate,
   type PartnerAccountProfile,
+  type PartnerShopProfileUpdate,
   updatePartnerBooking,
   type PartnerBooking,
   type PartnerVisitHistory,
@@ -139,6 +145,7 @@ export default function PartnerHomeScreen({
   const styles = useMemo(() => createPartnerStyles(colors), [colors]);
   const googleNameParts = (googleRegistration?.name ?? "").trim().split(/\s+/);
   const [mode, setMode] = useState<ScreenMode>(initialMode);
+  const [showPasswordScreen, setShowPasswordScreen] = useState(false);
   const [restoring, setRestoring] = useState(initialMode === "login");
   const [token, setToken] = useState(initialPartnerToken);
   const [shops, setShops] = useState<PartnerShop[]>([]);
@@ -168,6 +175,16 @@ export default function PartnerHomeScreen({
   const [historyDateTo, setHistoryDateTo] = useState("");
   const [partnerName, setPartnerName] = useState(initialPartnerName ?? "");
   const [selectedShopId, setSelectedShopId] = useState("");
+  const [editingPartnerProfile, setEditingPartnerProfile] = useState(false);
+  const [savingPartnerProfile, setSavingPartnerProfile] = useState(false);
+  const [partnerProfileDraft, setPartnerProfileDraft] = useState<PartnerAccountNameUpdate>({
+    firstName: "",
+    secondName: "",
+    lastName: "",
+  });
+  const [editingShopDetails, setEditingShopDetails] = useState(false);
+  const [savingShopDetails, setSavingShopDetails] = useState(false);
+  const [shopProfileDraft, setShopProfileDraft] = useState<PartnerShopProfileUpdate | null>(null);
 
   async function loadShops(accessToken: string) {
     const [shopResult, accountResult] = await Promise.all([
@@ -219,7 +236,7 @@ export default function PartnerHomeScreen({
           }
         } catch (reason) {
           if (active) {
-            const message = reason instanceof Error ? reason.message : "Could not load your shop applications.";
+            const message = getUserFacingError(reason, "Could not load your shop applications. Please try again.");
             setError(message);
             if (message.includes("secure Partner session")) {
               await deleteSession(sessionKey);
@@ -229,7 +246,7 @@ export default function PartnerHomeScreen({
       })
       .catch((reason: unknown) => {
         if (active) {
-          setError(reason instanceof Error ? reason.message : "Could not read the saved sign-in.");
+          setError(getUserFacingError(reason, "Could not read the saved sign-in. Please try again."));
         }
       })
       .finally(() => {
@@ -262,7 +279,7 @@ export default function PartnerHomeScreen({
         }
       } catch (reason) {
         if (active) {
-          setError(reason instanceof Error ? reason.message : "Could not refresh shop bookings.");
+          setError(getUserFacingError(reason, "Could not refresh shop bookings. Please try again."));
         }
       } finally {
         refreshing = false;
@@ -281,7 +298,7 @@ export default function PartnerHomeScreen({
     try {
       await loadShops(token);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not load your Partner account.");
+      setError(getUserFacingError(reason, "Could not load your Partner account. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -295,9 +312,79 @@ export default function PartnerHomeScreen({
       await loadShops(token);
       setNotice("Partner approval status refreshed.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not refresh Partner approval.");
+      setError(getUserFacingError(reason, "Could not refresh Partner approval. Please try again."));
     } finally {
       setLoading(false);
+    }
+  }
+
+  function startEditingPartnerProfile() {
+    if (!partnerAccount) return;
+    setPartnerProfileDraft({
+      firstName: partnerAccount.firstName,
+      secondName: partnerAccount.secondName ?? "",
+      lastName: partnerAccount.lastName,
+    });
+    setError("");
+    setNotice("");
+    setEditingPartnerProfile(true);
+  }
+
+  async function savePartnerProfile() {
+    if (!token) return;
+    setError("");
+    setNotice("");
+    setSavingPartnerProfile(true);
+    try {
+      const result = await updatePartnerAccountName(token, partnerProfileDraft);
+      setPartnerAccount(result.account);
+      setPartnerName([result.account.firstName, result.account.secondName, result.account.lastName]
+        .filter(Boolean).join(" "));
+      setEditingPartnerProfile(false);
+      setNotice("Partner profile updated.");
+    } catch (reason) {
+      setError(getUserFacingError(reason, "Could not save your Partner profile. Please try again."));
+    } finally {
+      setSavingPartnerProfile(false);
+    }
+  }
+
+  function startEditingShopDetails(target: PartnerShop) {
+    setShopProfileDraft({
+      name: target.name,
+      description: target.description,
+      address: target.address,
+      area: target.area,
+      city: target.city,
+      state: target.state,
+      postalCode: target.postalCode,
+      openingHours: target.openingHours.map((hours) => ({
+        day: hours.day,
+        open: hours.open,
+        opensAt: hours.opensAt,
+        closesAt: hours.closesAt,
+      })),
+    });
+    setError("");
+    setNotice("");
+    setEditingShopDetails(true);
+  }
+
+  async function saveShopDetails(shopId: string) {
+    if (!token || !shopProfileDraft) return;
+    setError("");
+    setNotice("");
+    setSavingShopDetails(true);
+    try {
+      const result = await updatePartnerShopDetails(token, shopId, shopProfileDraft);
+      setShops((current) => current.map((item) => item.id === shopId ? result.shop : item));
+      setEditingShopDetails(false);
+      setShopProfileDraft(null);
+      setNotice("Shop details updated.");
+    } catch (reason) {
+      setError(getUserFacingError(reason, "Could not save your shop details. Please try again."));
+    } finally {
+      setSavingShopDetails(false);
     }
   }
 
@@ -345,7 +432,7 @@ export default function PartnerHomeScreen({
       setNotice(`We sent a confirmation link to ${result.email}. Verify your email, then log in.`);
       setMode("login");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not sign in.");
+      setError(getUserFacingError(reason, "Could not sign in. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -364,7 +451,7 @@ export default function PartnerHomeScreen({
       }
     } catch (reason) {
       await deleteSession(GOOGLE_INTENDED_ROLE_KEY);
-      setError(reason instanceof Error ? reason.message : "Could not complete Google Sign-In.");
+      setError(getUserFacingError(reason, "Could not complete Google Sign-In. Please try again."));
     } finally {
       setGoogleLoading(false);
     }
@@ -429,8 +516,8 @@ export default function PartnerHomeScreen({
               await deleteIncompletePartnerShop(result.token, result.shop.id);
             } catch (cleanupReason) {
               throw new Error(
-                `${reason instanceof Error ? reason.message : "Shop photo upload failed."} ` +
-                `The incomplete shop could not be cleaned up: ${cleanupReason instanceof Error ? cleanupReason.message : "Contact support."}`,
+                `${getUserFacingError(reason, "Shop photo upload failed.")} ` +
+                `The incomplete shop could not be cleaned up: ${getUserFacingError(cleanupReason, "Contact support.")}`,
               );
             }
             throw reason;
@@ -492,8 +579,8 @@ export default function PartnerHomeScreen({
             await deleteIncompletePartnerShop(token, result.shop.id);
           } catch (cleanupReason) {
             throw new Error(
-              `${reason instanceof Error ? reason.message : "Shop photo upload failed."} ` +
-              `The incomplete shop could not be cleaned up: ${cleanupReason instanceof Error ? cleanupReason.message : "Contact support."}`,
+              `${getUserFacingError(reason, "Shop photo upload failed.")} ` +
+              `The incomplete shop could not be cleaned up: ${getUserFacingError(cleanupReason, "Contact support.")}`,
             );
           }
           throw reason;
@@ -522,7 +609,7 @@ export default function PartnerHomeScreen({
       setTermsAccepted(false);
       setNotice("Application sent. Your shop will appear to customers after verification.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not submit the shop application.");
+      setError(getUserFacingError(reason, "Could not submit the shop application. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -570,7 +657,7 @@ export default function PartnerHomeScreen({
       });
       setHistory(result);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not load customer visit history.");
+      setError(getUserFacingError(reason, "Could not load visit history. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -586,7 +673,7 @@ export default function PartnerHomeScreen({
       await updatePartnerBooking(token, bookingId, status);
       await loadVisitHistory();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not update this appointment.");
+      setError(getUserFacingError(reason, "Could not update this appointment. Please try again."));
     } finally {
       setUpdatingBookingId("");
     }
@@ -613,7 +700,7 @@ export default function PartnerHomeScreen({
       setSelectedShopId(shopId);
       setMode("shop_management");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not open shop management.");
+      setError(getUserFacingError(reason, "Could not open shop management. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -629,7 +716,7 @@ export default function PartnerHomeScreen({
       setBookingShopId(shopId);
       setMode("bookings");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not load shop bookings.");
+      setError(getUserFacingError(reason, "Could not load shop bookings. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -646,7 +733,7 @@ export default function PartnerHomeScreen({
       const result = await getPartnerBookings(token, bookingShopId);
       setBookings(result.bookings);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not update this booking.");
+      setError(getUserFacingError(reason, "Could not update this booking. Please try again."));
     } finally {
       setUpdatingBookingId("");
     }
@@ -660,7 +747,7 @@ export default function PartnerHomeScreen({
       const result = await getPartnerBookings(token, bookingShopId);
       setBookings(result.bookings);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not record this payment.");
+      setError(getUserFacingError(reason, "Could not record this payment. Please try again."));
     } finally {
       setUpdatingBookingId("");
     }
@@ -709,7 +796,7 @@ export default function PartnerHomeScreen({
       ));
       setNotice("Shop photos updated.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not upload shop photos.");
+      setError(getUserFacingError(reason, "Could not upload shop photos. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -737,7 +824,7 @@ export default function PartnerHomeScreen({
       ));
       setNotice("Shop photo removed.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not remove this shop photo.");
+      setError(getUserFacingError(reason, "Could not remove this shop photo. Please try again."));
     } finally {
       setLoading(false);
     }
@@ -770,6 +857,19 @@ export default function PartnerHomeScreen({
       onPress: () => setMode("shops"),
     },
   ];
+
+  if (showPasswordScreen) {
+    return (
+      <PasswordUpdateScreen
+        mode="account"
+        onBack={() => setShowPasswordScreen(false)}
+        onComplete={() => {
+          setShowPasswordScreen(false);
+          setNotice("Your password has been updated.");
+        }}
+      />
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -930,23 +1030,87 @@ export default function PartnerHomeScreen({
             </View>
 
             <Text style={styles.dashboardSectionTitle}>Partner Account Details</Text>
-            <View style={styles.accountDetailGrid}>
-              {[
-                { label: "Full Name", value: partnerAccount ? [partnerAccount.firstName, partnerAccount.secondName, partnerAccount.lastName].filter(Boolean).join(" ") : "Loading..." },
-                { label: "First Name", value: partnerAccount?.firstName ?? "Loading..." },
-                { label: "Second Name", value: partnerAccount?.secondName || "Not provided" },
-                { label: "Last Name", value: partnerAccount?.lastName ?? "Loading..." },
-                { label: "Email Address", value: partnerAccount?.email ?? "Loading..." },
-                { label: "Phone Number", value: partnerAccount?.phone ?? "Loading..." },
-                { label: "Account Verification Status", value: partnerAccount ? partnerAccount.isVerified ? "Verified" : "Not verified" : "Loading..." },
-                { label: "Member Since", value: partnerAccount ? formatMemberSince(partnerAccount.createdAt) : "Loading..." },
-              ].map((item) => (
-                <View key={item.label} style={styles.accountDetailCard}>
-                  <Text style={styles.accountDetailLabel}>{item.label}</Text>
-                  <Text style={styles.accountDetailValue}>{item.value}</Text>
+            {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+            {editingPartnerProfile ? (
+              <View style={styles.profileEditForm}>
+                <TextInput
+                  accessibilityLabel="First name"
+                  autoCapitalize="words"
+                  editable={!savingPartnerProfile}
+                  onChangeText={(firstName) => setPartnerProfileDraft((current) => ({ ...current, firstName }))}
+                  placeholder="First name"
+                  placeholderTextColor={colors.muted}
+                  style={inputStyle}
+                  value={partnerProfileDraft.firstName}
+                />
+                <TextInput
+                  accessibilityLabel="Second name"
+                  autoCapitalize="words"
+                  editable={!savingPartnerProfile}
+                  onChangeText={(secondName) => setPartnerProfileDraft((current) => ({ ...current, secondName }))}
+                  placeholder="Second name (optional)"
+                  placeholderTextColor={colors.muted}
+                  style={inputStyle}
+                  value={partnerProfileDraft.secondName}
+                />
+                <TextInput
+                  accessibilityLabel="Last name"
+                  autoCapitalize="words"
+                  editable={!savingPartnerProfile}
+                  onChangeText={(lastName) => setPartnerProfileDraft((current) => ({ ...current, lastName }))}
+                  placeholder="Last name"
+                  placeholderTextColor={colors.muted}
+                  style={inputStyle}
+                  value={partnerProfileDraft.lastName}
+                />
+                <Text style={styles.shopAddress}>
+                  Email and phone changes require verification and aren&apos;t available here yet.
+                </Text>
+                <ActionButton
+                  title={savingPartnerProfile ? "Saving..." : "Save profile"}
+                  disabled={savingPartnerProfile}
+                  onPress={() => void savePartnerProfile()}
+                />
+                <ActionButton
+                  title="Cancel"
+                  disabled={savingPartnerProfile}
+                  onPress={() => setEditingPartnerProfile(false)}
+                />
+              </View>
+            ) : (
+              <>
+                <View style={styles.accountDetailGrid}>
+                  {[
+                    { label: "Full Name", value: partnerAccount ? [partnerAccount.firstName, partnerAccount.secondName, partnerAccount.lastName].filter(Boolean).join(" ") : "Loading..." },
+                    { label: "First Name", value: partnerAccount?.firstName ?? "Loading..." },
+                    { label: "Second Name", value: partnerAccount?.secondName || "Not provided" },
+                    { label: "Last Name", value: partnerAccount?.lastName ?? "Loading..." },
+                    { label: "Email Address", value: partnerAccount?.email ?? "Loading..." },
+                    { label: "Phone Number", value: partnerAccount?.phone ?? "Loading..." },
+                    { label: "Account Verification Status", value: partnerAccount ? partnerAccount.isVerified ? "Verified" : "Not verified" : "Loading..." },
+                    { label: "Member Since", value: partnerAccount ? formatMemberSince(partnerAccount.createdAt) : "Loading..." },
+                  ].map((item) => (
+                    <View key={item.label} style={styles.accountDetailCard}>
+                      <Text style={styles.accountDetailLabel}>{item.label}</Text>
+                      <Text style={styles.accountDetailValue}>{item.value}</Text>
+                    </View>
+                  ))}
                 </View>
-              ))}
-            </View>
+                <ActionButton
+                  title="Edit partner profile"
+                  disabled={!partnerAccount}
+                  onPress={startEditingPartnerProfile}
+                />
+                <ActionButton
+                  title="Set or change password"
+                  disabled={!partnerAccount}
+                  onPress={() => {
+                    setNotice("");
+                    setShowPasswordScreen(true);
+                  }}
+                />
+              </>
+            )}
 
             <Text style={styles.dashboardSectionTitle}>Manage your business</Text>
             <View style={styles.dashboardGrid}>
@@ -1071,8 +1235,164 @@ export default function PartnerHomeScreen({
                     disabled={loading || selectedShop.photoPaths.length >= 4}
                     onPress={() => void addShopPhotos(selectedShop)}
                   />
-                  <Text style={styles.shopAddress}>{selectedShop.description}</Text>
-                  <Text style={styles.shopAddress}>{selectedShop.address}, {selectedShop.area}, {selectedShop.city}</Text>
+                  {editingShopDetails && shopProfileDraft ? (
+                    <View style={styles.profileEditForm}>
+                      <TextInput
+                        accessibilityLabel="Shop name"
+                        editable={!savingShopDetails}
+                        onChangeText={(name) => setShopProfileDraft((current) => current ? { ...current, name } : current)}
+                        placeholder="Shop name"
+                        placeholderTextColor={colors.muted}
+                        style={inputStyle}
+                        value={shopProfileDraft.name}
+                      />
+                      <TextInput
+                        accessibilityLabel="Shop description"
+                        editable={!savingShopDetails}
+                        multiline
+                        onChangeText={(description) => setShopProfileDraft((current) => current ? { ...current, description } : current)}
+                        placeholder="Shop description"
+                        placeholderTextColor={colors.muted}
+                        style={[inputStyle, styles.descriptionInput]}
+                        value={shopProfileDraft.description}
+                      />
+                      <TextInput
+                        accessibilityLabel="Street address"
+                        editable={!savingShopDetails}
+                        onChangeText={(address) => setShopProfileDraft((current) => current ? { ...current, address } : current)}
+                        placeholder="Street address"
+                        placeholderTextColor={colors.muted}
+                        style={inputStyle}
+                        value={shopProfileDraft.address}
+                      />
+                      <TextInput
+                        accessibilityLabel="Area"
+                        editable={!savingShopDetails}
+                        onChangeText={(area) => setShopProfileDraft((current) => current ? { ...current, area } : current)}
+                        placeholder="Area"
+                        placeholderTextColor={colors.muted}
+                        style={inputStyle}
+                        value={shopProfileDraft.area}
+                      />
+                      <TextInput
+                        accessibilityLabel="City"
+                        editable={!savingShopDetails}
+                        onChangeText={(city) => setShopProfileDraft((current) => current ? { ...current, city } : current)}
+                        placeholder="City"
+                        placeholderTextColor={colors.muted}
+                        style={inputStyle}
+                        value={shopProfileDraft.city}
+                      />
+                      <TextInput
+                        accessibilityLabel="State"
+                        editable={!savingShopDetails}
+                        onChangeText={(state) => setShopProfileDraft((current) => current ? { ...current, state } : current)}
+                        placeholder="State"
+                        placeholderTextColor={colors.muted}
+                        style={inputStyle}
+                        value={shopProfileDraft.state}
+                      />
+                      <TextInput
+                        accessibilityLabel="Postal code"
+                        editable={!savingShopDetails}
+                        keyboardType="number-pad"
+                        onChangeText={(postalCode) => setShopProfileDraft((current) => current ? { ...current, postalCode } : current)}
+                        placeholder="6-digit PIN code"
+                        placeholderTextColor={colors.muted}
+                        style={inputStyle}
+                        value={shopProfileDraft.postalCode}
+                      />
+                        <Text style={styles.profileSectionTitle}>Opening hours</Text>
+                        {shopProfileDraft.openingHours.map((hours, index) => (
+                          <View key={hours.day} style={styles.profileEditForm}>
+                            <Pressable
+                              accessibilityRole="switch"
+                              accessibilityState={{ checked: hours.open }}
+                              onPress={() => setShopProfileDraft((current) => {
+                                if (!current) return current;
+                                const openingHours = current.openingHours.map((item, itemIndex) =>
+                                  itemIndex === index
+                                    ? {
+                                        ...item,
+                                        open: !item.open,
+                                        opensAt: item.opensAt ?? "09:00",
+                                        closesAt: item.closesAt ?? "18:00",
+                                      }
+                                    : item,
+                                );
+                                return { ...current, openingHours };
+                              })}
+                              style={styles.profileAction}
+                            >
+                              <Text style={styles.profileActionText}>
+                                {hours.day}: {hours.open ? "Open" : "Closed"}
+                              </Text>
+                            </Pressable>
+                            {hours.open ? (
+                              <View style={styles.profileEditForm}>
+                                <TextInput
+                                  accessibilityLabel={`${hours.day} opening time`}
+                                  editable={!savingShopDetails}
+                                  onChangeText={(opensAt) => setShopProfileDraft((current) => {
+                                    if (!current) return current;
+                                    const openingHours = current.openingHours.map((item, itemIndex) =>
+                                      itemIndex === index ? { ...item, opensAt } : item,
+                                    );
+                                    return { ...current, openingHours };
+                                  })}
+                                  placeholder="09:00"
+                                  placeholderTextColor={colors.muted}
+                                  style={inputStyle}
+                                  value={hours.opensAt ?? "09:00"}
+                                />
+                                <TextInput
+                                  accessibilityLabel={`${hours.day} closing time`}
+                                  editable={!savingShopDetails}
+                                  onChangeText={(closesAt) => setShopProfileDraft((current) => {
+                                    if (!current) return current;
+                                    const openingHours = current.openingHours.map((item, itemIndex) =>
+                                      itemIndex === index ? { ...item, closesAt } : item,
+                                    );
+                                    return { ...current, openingHours };
+                                  })}
+                                  placeholder="18:00"
+                                  placeholderTextColor={colors.muted}
+                                  style={inputStyle}
+                                  value={hours.closesAt ?? "18:00"}
+                                />
+                              </View>
+                            ) : null}
+                          </View>
+                        ))}
+                      <Text style={styles.shopAddress}>
+                          Contact, category, pricing, services, chair capacity, and map location are not changed here.
+                      </Text>
+                      <ActionButton
+                        title={savingShopDetails ? "Saving..." : "Save shop details"}
+                        disabled={savingShopDetails}
+                        onPress={() => void saveShopDetails(selectedShop.id)}
+                      />
+                      <ActionButton
+                        title="Cancel"
+                        disabled={savingShopDetails}
+                        onPress={() => {
+                          setEditingShopDetails(false);
+                          setShopProfileDraft(null);
+                        }}
+                      />
+                    </View>
+                  ) : (
+                    <>
+                      <Text style={styles.shopAddress}>{selectedShop.description}</Text>
+                      <Text style={styles.shopAddress}>
+                        {selectedShop.address}, {selectedShop.area}, {selectedShop.city}, {selectedShop.state} {selectedShop.postalCode}
+                      </Text>
+                      <ActionButton
+                        title="Edit shop details"
+                        onPress={() => startEditingShopDetails(selectedShop)}
+                      />
+                    </>
+                  )}
                   <ActionButton title="View bookings" onPress={() => void openBookings(selectedShop.id)} />
                 </View>
 
@@ -1402,6 +1722,22 @@ function createPartnerStyles(colors: AppColors) {
     gap: 12,
     paddingBottom: 24,
   },
+  profileEditForm: {
+    gap: 10,
+  },
+  profileSectionTitle: {
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  profileAction: {
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  profileActionText: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
   input: {
     backgroundColor: colors.card,
     borderColor: colors.line,
@@ -1411,6 +1747,11 @@ function createPartnerStyles(colors: AppColors) {
     fontSize: 16,
     minHeight: 50,
     paddingHorizontal: 14,
+  },
+  descriptionInput: {
+    minHeight: 84,
+    paddingTop: 12,
+    textAlignVertical: "top",
   },
   button: {
     backgroundColor: colors.accent,

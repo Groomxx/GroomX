@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StatusBar } from "expo-status-bar";
-import { BackHandler, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, BackHandler, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import * as Linking from "expo-linking";
 import * as Updates from "expo-updates";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
@@ -16,6 +17,7 @@ import { getCustomerAccountProfile, type SignedInCustomer } from "./customer/src
 import { ThemeProvider, useTheme } from "./customer/src/ui/theme";
 import { AccountScreen } from "./customer/src/screens/AccountScreen";
 import { AuthScreen } from "./customer/src/screens/AuthScreen";
+import { PasswordUpdateScreen } from "./customer/src/screens/PasswordUpdateScreen";
 import { GoogleAccountConflictScreen } from "./customer/src/screens/GoogleAccountConflictScreen";
 import { GoogleRoleScreen } from "./customer/src/screens/GoogleRoleScreen";
 import { AboutScreen } from "./customer/src/screens/AboutScreen";
@@ -36,6 +38,8 @@ import {
   resolveGoogleAccount,
   type GoogleProfile,
 } from "./shared/googleAuth";
+import { registerGroomXPushToken } from "./shared/notifications";
+import * as Notifications from "expo-notifications";
 
 export default function App() {
   return (
@@ -66,7 +70,13 @@ function AppRoot() {
   const [googleAccountConflictCredentialOnly, setGoogleAccountConflictCredentialOnly] = useState(false);
   const [googleRoleSaving, setGoogleRoleSaving] = useState(false);
   const [googleRoleError, setGoogleRoleError] = useState("");
+  const [passwordRecovery, setPasswordRecovery] = useState<{
+    status: "opening" | "ready" | "error";
+    message?: string;
+  } | null>(null);
   const handledGoogleUserId = useRef("");
+  const handledPasswordRecoveryUrl = useRef("");
+  const passwordRecoveryInProgress = useRef(false);
   const pendingWebGoogleCallback = useRef(
     initialGoogleCallback.pending || Boolean(initialGoogleCallback.error),
   );
@@ -113,6 +123,161 @@ function AppRoot() {
   }, []);
 
   useEffect(() => {
+    if (!customerToken) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    let active = true;
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active || error || !data.session) return;
+      void registerGroomXPushToken(data.session.access_token, "customer").catch((reason) => {
+        console.warn("Customer notification registration could not complete.", reason);
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [customerToken]);
+
+  useEffect(() => {
+    if (!partnerInitialToken) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    let active = true;
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active || error || !data.session) return;
+      void registerGroomXPushToken(data.session.access_token, "partner").catch((reason) => {
+        console.warn("Partner notification registration could not complete.", reason);
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [partnerInitialToken]);
+
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener(() => {
+      if (customerToken) {
+        setAccountOpen(true);
+      } else if (partnerInitialToken) {
+        setPartnerOpen(true);
+      }
+    });
+    return () => subscription.remove();
+  }, [customerToken, partnerInitialToken]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function handlePasswordRecoveryUrl(value: string) {
+      let url: URL;
+      try {
+        url = new URL(value);
+      } catch {
+        return;
+      }
+      if (getDeepLinkPath(url) !== "auth/reset-password") return;
+      if (handledPasswordRecoveryUrl.current === value) return;
+      handledPasswordRecoveryUrl.current = value;
+      passwordRecoveryInProgress.current = true;
+
+      setPasswordRecovery({ status: "opening" });
+      setLoginOpen(false);
+      setAccountOpen(false);
+      setPartnerOpen(false);
+      setAdminOpen(false);
+      setGoogleOnboarding(null);
+
+      const supabase = getSupabaseClient();
+      if (!supabase) {
+        setPasswordRecovery({
+          status: "error",
+          message: "Password recovery is unavailable in this app build. Please try again later.",
+        });
+        return;
+      }
+
+      const recoveryError = url.searchParams.get("error") ?? url.searchParams.get("error_description");
+      const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
+      const recoveryHashError = hashParams.get("error") ?? hashParams.get("error_description");
+      if (recoveryError || recoveryHashError) {
+        setPasswordRecovery({
+          status: "error",
+          message: "This reset link has expired or is invalid. Request a new reset email.",
+        });
+        clearWebPasswordRecoveryUrl();
+        return;
+      }
+
+      try {
+        const code = url.searchParams.get("code");
+        let session = null;
+        if (Platform.OS === "web") {
+          const current = await supabase.auth.getSession();
+          if (current.error) throw current.error;
+          session = current.data.session;
+          if (!session && code) {
+            const exchanged = await supabase.auth.exchangeCodeForSession(code);
+            if (exchanged.error) throw exchanged.error;
+            session = exchanged.data.session;
+          }
+        } else {
+          const accessToken = hashParams.get("access_token");
+          const refreshToken = hashParams.get("refresh_token");
+          if (accessToken && refreshToken) {
+            const restored = await supabase.auth.setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken,
+            });
+            if (restored.error) throw restored.error;
+            session = restored.data.session;
+          } else {
+            if (!code) throw new Error("Missing password recovery code.");
+            const exchanged = await supabase.auth.exchangeCodeForSession(code);
+            if (exchanged.error) throw exchanged.error;
+            session = exchanged.data.session;
+          }
+        }
+        if (!session) throw new Error("No password recovery session was created.");
+        if (active) setPasswordRecovery({ status: "ready" });
+        clearWebPasswordRecoveryUrl();
+      } catch (error) {
+        console.error("Customer password recovery link could not be exchanged:", {
+          errorName: error instanceof Error ? error.name : "unknown",
+        });
+        if (active) {
+          setPasswordRecovery({
+            status: "error",
+            message: "This reset link has expired or is invalid. Request a new reset email.",
+          });
+        }
+        clearWebPasswordRecoveryUrl();
+      }
+    }
+
+    const subscription = Linking.addEventListener("url", ({ url }) => {
+      void handlePasswordRecoveryUrl(url);
+    });
+    void Linking.getInitialURL().then((url) => {
+      if (url) {
+        return handlePasswordRecoveryUrl(url);
+      }
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        return handlePasswordRecoveryUrl(window.location.href);
+      }
+      return undefined;
+    }).catch((error: unknown) => {
+      console.error("Could not read the initial password recovery link:", {
+        errorName: error instanceof Error ? error.name : "unknown",
+      });
+    });
+
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
     getSession("groomx-customer-session")
       .then(async (saved) => {
@@ -152,6 +317,7 @@ function AppRoot() {
     async function handleGoogleSession(
       session: { access_token: string; user: { id: string; app_metadata: { provider?: string; providers?: string[] } } } | null,
     ) {
+      if (passwordRecoveryInProgress.current) return;
       if (!session) {
         if (active) {
           if (pendingWebGoogleCallback.current || isWebGoogleCallbackUrl()) {
@@ -446,8 +612,27 @@ function AppRoot() {
     setAccountOpen(true);
   }, []);
 
+  const finishPasswordRecovery = useCallback(() => {
+    passwordRecoveryInProgress.current = false;
+    setGoogleOnboarding(null);
+    setGoogleResolving(false);
+    void getSupabaseClient()?.auth.signOut();
+    void deleteSession("groomx-customer-session");
+    void deleteSession("groomx-partner-session");
+    setSignedIn(false);
+    setCustomer(null);
+    setCustomerToken("");
+    setPartnerOpen(false);
+    setPasswordRecovery(null);
+    setLoginOpen(true);
+  }, []);
+
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (passwordRecovery) {
+        finishPasswordRecovery();
+        return true;
+      }
       if (partnerOpen) {
         setPartnerOpen(false);
         return true;
@@ -493,7 +678,7 @@ function AppRoot() {
     });
 
     return () => subscription.remove();
-  }, [accountOpen, loginOpen, partnerOpen, aboutOpen, adminOpen, adminLoginOnly, adminLoginReturnTo, bookingOpen, selectedShop, selectedCategory, closeAdmin]);
+  }, [accountOpen, loginOpen, partnerOpen, aboutOpen, adminOpen, adminLoginOnly, adminLoginReturnTo, bookingOpen, selectedShop, selectedCategory, passwordRecovery, closeAdmin, finishPasswordRecovery]);
 
   function logout() {
     void getSupabaseClient()?.auth.signOut();
@@ -524,7 +709,22 @@ function AppRoot() {
       shopsLoading={shopsLoading}
     />
   );
-  if (adminOpen) {
+  if (passwordRecovery?.status === "opening") {
+    screen = (
+      <View style={[styles.container, styles.centered, { backgroundColor: colors.background }]}>
+        <ActivityIndicator color={colors.accent} />
+      </View>
+    );
+  } else if (passwordRecovery) {
+    screen = (
+      <PasswordUpdateScreen
+        mode="recovery"
+        error={passwordRecovery.status === "error" ? passwordRecovery.message : undefined}
+        onBack={finishPasswordRecovery}
+        onComplete={finishPasswordRecovery}
+      />
+    );
+  } else if (adminOpen) {
     screen = (
       <AdminScreen
         onBack={closeAdmin}
@@ -832,6 +1032,9 @@ function getInitialGoogleCallbackState(): { pending: boolean; error: string } {
     return { pending: false, error: "" };
   }
   const callbackUrl = new URL(window.location.href);
+  if (getDeepLinkPath(callbackUrl) === "auth/reset-password") {
+    return { pending: false, error: "" };
+  }
   const callbackPath = callbackUrl.pathname.replace(/\/+$/, "").endsWith("/auth/callback");
   const callbackError = callbackUrl.searchParams.get("error") === "access_denied"
     ? "Google Sign-In was cancelled. You can try again or use another login method."
@@ -861,10 +1064,33 @@ function isWebGoogleCallbackUrl(): boolean {
     return false;
   }
   const url = new URL(window.location.href);
+  if (getDeepLinkPath(url) === "auth/reset-password") return false;
   return url.pathname.replace(/\/+$/, "").endsWith("/auth/callback") ||
     url.searchParams.has("code") ||
     url.searchParams.has("error") ||
     url.searchParams.has("error_description");
+}
+
+function getDeepLinkPath(url: URL): string {
+  const segments = url.pathname.split("/").filter(Boolean);
+  const expoPathStart = segments.indexOf("--");
+  if (expoPathStart >= 0) {
+    return segments.slice(expoPathStart + 1).join("/");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    segments.unshift(url.hostname);
+  }
+  return segments.join("/");
+}
+
+function clearWebPasswordRecoveryUrl(): void {
+  if (
+    Platform.OS === "web" &&
+    typeof window !== "undefined" &&
+    getDeepLinkPath(new URL(window.location.href)) === "auth/reset-password"
+  ) {
+    window.history.replaceState(window.history.state, "", `${window.location.origin}/`);
+  }
 }
 
 function clearWebGoogleCallbackUrl(): void {

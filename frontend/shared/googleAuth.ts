@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
-import { API_URL } from "./api";
+import { apiRequest } from "./api";
 import { getSupabaseClient } from "./supabase";
 
 export const GOOGLE_INTENDED_ROLE_KEY = "groomx-google-intended-role";
@@ -142,19 +142,12 @@ async function getCurrentGoogleAccessToken(): Promise<string> {
 }
 
 async function postGoogleAuth<T>(path: string, body: Record<string, string | undefined>): Promise<T> {
-  const response = await fetch(`${API_URL.replace(/\/+$/, "")}${path}`, {
+  return apiRequest<T>(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+  }, {
+    operation: "Google account authentication",
+    fallback: "Google Sign-In could not be completed. Please try again.",
   });
-  if (response.status === 404) {
-    throw new Error(
-      "Google Sign-In is temporarily unavailable. Please use email or mobile login.",
-    );
-  }
-  const payload = (await response.json()) as T & { error?: string };
-  if (!response.ok) {
-    throw new Error(payload.error ?? "Google Sign-In could not be completed.");
-  }
-  return payload;
 }

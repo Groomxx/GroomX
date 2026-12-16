@@ -5,7 +5,12 @@ import {
   normalizeIndianPhone,
   PARTNER_PENDING_MESSAGE,
 } from "./identity.ts";
-import { passwordMatches } from "./passwords.ts";
+import { hashPassword, passwordMatches, passwordProblem } from "./passwords.ts";
+import {
+  parseCustomerProfilePhotoPath,
+  parseProfileNameUpdate,
+  type ProfileNameUpdate,
+} from "./profileInputs.ts";
 import { supabase } from "./supabase.ts";
 
 export type LoginBody = {
@@ -14,17 +19,13 @@ export type LoginBody = {
   password?: string;
 };
 
-export type PartnerAccountProfile = CustomerAccountProfile & {
-  supabaseAuthUserId: string | null;
-};
-
 export type LoggedInCustomer = {
   name: string;
   email: string;
   phone: string;
 };
 
-export type CustomerAccountProfile = {
+type AccountProfile = {
   id: string;
   firstName: string;
   secondName: string | null;
@@ -34,6 +35,24 @@ export type CustomerAccountProfile = {
   isVerified: boolean;
   createdAt: string;
 };
+
+export type PartnerAccountProfile = AccountProfile & {
+  supabaseAuthUserId: string | null;
+};
+
+export type CustomerAccountProfile = AccountProfile & {
+  photoPath: string | null;
+};
+
+export class AccountPasswordUpdateError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: number,
+  ) {
+    super(message);
+    this.name = "AccountPasswordUpdateError";
+  }
+}
 
 type AccountRow = {
   id: string;
@@ -142,7 +161,7 @@ export async function getPartnerAccountProfile(userId: string): Promise<PartnerA
 export async function getCustomerAccountProfile(userId: string): Promise<CustomerAccountProfile> {
   const { data, error } = await supabase
     .from("users")
-    .select("id, first_name, second_name, last_name, email, phone, is_verified, created_at")
+    .select("id, first_name, second_name, last_name, email, phone, is_verified, created_at, profile_photo_path")
     .eq("id", userId)
     .maybeSingle();
 
@@ -163,7 +182,162 @@ export async function getCustomerAccountProfile(userId: string): Promise<Custome
     phone: data.phone,
     isVerified: data.is_verified,
     createdAt: data.created_at,
+    photoPath: data.profile_photo_path,
   };
+}
+
+async function saveProfileName(
+  table: "users" | "partner_accounts",
+  userId: string,
+  input: ProfileNameUpdate,
+): Promise<void> {
+  const parsed = parseProfileNameUpdate(input);
+  if ("error" in parsed) {
+    throw new Error(parsed.error);
+  }
+  const { error, data } = await supabase
+    .from(table)
+    .update({
+      first_name: parsed.value.firstName,
+      second_name: parsed.value.secondName || null,
+      last_name: parsed.value.lastName,
+    })
+    .eq("id", userId)
+    .select("id")
+    .maybeSingle();
+
+  if (error || !data) {
+    console.error("Profile name update failed:", { table, code: error?.code ?? null });
+    throw new Error("Could not save your profile. Please try again.");
+  }
+}
+
+export async function updateCustomerAccountProfile(
+  userId: string,
+  input: ProfileNameUpdate,
+): Promise<CustomerAccountProfile> {
+  await saveProfileName("users", userId, input);
+  return getCustomerAccountProfile(userId);
+}
+
+export async function updateCustomerProfilePhotoPath(
+  userId: string,
+  value: unknown,
+): Promise<CustomerAccountProfile> {
+  const parsed = parseCustomerProfilePhotoPath(userId, value);
+  if ("error" in parsed) {
+    throw new Error(parsed.error);
+  }
+  const { error, data } = await supabase
+    .from("users")
+    .update({ profile_photo_path: parsed.value })
+    .eq("id", userId)
+    .select("id")
+    .maybeSingle();
+  if (error || !data) {
+    console.error("Customer profile photo path update failed:", { code: error?.code ?? null });
+    throw new Error("Could not save your profile photo. Please try again.");
+  }
+  return getCustomerAccountProfile(userId);
+}
+
+export async function updateAccountPasswordFromAuthSession(
+  accessToken: string,
+  password: string,
+): Promise<void> {
+  const { data: authData, error: authError } = await supabase.auth.getUser(accessToken);
+  const authUser = authData.user;
+  if (authError || !authUser?.email || !authUser.email_confirmed_at) {
+    throw new AccountPasswordUpdateError("This password link is invalid or has expired. Request a new one.", 401);
+  }
+
+  const [customerResult, partnerResult] = await Promise.all([
+    supabase
+      .from("users")
+      .select("id, email, first_name, second_name, last_name, phone, password_hash")
+      .eq("supabase_auth_user_id", authUser.id)
+      .maybeSingle(),
+    supabase
+      .from("partner_accounts")
+      .select("id, email, first_name, second_name, last_name, phone, password_hash")
+      .eq("supabase_auth_user_id", authUser.id)
+      .maybeSingle(),
+  ]);
+  if (customerResult.error || partnerResult.error) {
+    console.error("Account password lookup failed:", {
+      customerCode: customerResult.error?.code ?? null,
+      partnerCode: partnerResult.error?.code ?? null,
+    });
+    throw new AccountPasswordUpdateError("Could not update your password. Please try again.", 500);
+  }
+  const matches = [
+    ...(customerResult.data ? [{ table: "users" as const, account: customerResult.data }] : []),
+    ...(partnerResult.data ? [{ table: "partner_accounts" as const, account: partnerResult.data }] : []),
+  ];
+  if (
+    matches.length !== 1 ||
+    normalizeGroomXEmail(authUser.email) !== normalizeGroomXEmail(matches[0].account.email)
+  ) {
+    throw new AccountPasswordUpdateError("This signed-in account cannot update a GroomX password.", 403);
+  }
+  const { table, account } = matches[0];
+
+  const weakPassword = passwordProblem(password, [
+    account.first_name ?? "",
+    account.second_name ?? "",
+    account.last_name ?? "",
+    account.email,
+    account.phone,
+  ]);
+  if (weakPassword) {
+    throw new AccountPasswordUpdateError(weakPassword, 400);
+  }
+
+  const nextPasswordHash = await hashPassword(password);
+  const { data: updated, error: updateError } = await supabase
+    .from(table)
+    .update({ password_hash: nextPasswordHash })
+    .eq("id", account.id)
+    .eq("password_hash", account.password_hash)
+    .select("id")
+    .maybeSingle();
+  if (updateError) {
+    console.error("Account password hash update failed:", { table, code: updateError.code });
+    throw new AccountPasswordUpdateError("Could not update your password. Please try again.", 500);
+  }
+  if (!updated) {
+    throw new AccountPasswordUpdateError("Your account changed while saving. Please try again.", 409);
+  }
+
+  const { error: authUpdateError } = await supabase.auth.admin.updateUserById(authUser.id, { password });
+  if (!authUpdateError) {
+    return;
+  }
+
+  console.error("Supabase Auth password update failed:", { code: authUpdateError.code });
+  const { data: restored, error: rollbackError } = await supabase
+    .from(table)
+    .update({ password_hash: account.password_hash })
+    .eq("id", account.id)
+    .eq("password_hash", nextPasswordHash)
+    .select("id")
+    .maybeSingle();
+  if (rollbackError || !restored) {
+    console.error("Account password hash rollback failed:", { table, code: rollbackError?.code ?? null });
+    throw new AccountPasswordUpdateError(
+      "Password saving did not complete. Please contact GroomX support before trying to log in.",
+      500,
+    );
+  }
+  throw new AccountPasswordUpdateError("Could not update your password. Please try again.", 500);
+}
+
+export async function updatePartnerAccountProfile(
+  userId: string,
+  input: ProfileNameUpdate,
+): Promise<PartnerAccountProfile> {
+  await saveProfileName("partner_accounts", userId, input);
+  return getPartnerAccountProfile(userId);
 }
 
 export async function findPartner(body: LoginBody): Promise<
@@ -290,8 +464,8 @@ export async function findCustomer(body: LoginBody): Promise<
   query = email ? query.eq("email", email) : query.eq("phone", phone);
   const { data, error } = await query.maybeSingle();
   if (error) {
-    console.log(`login lookup failed: ${error.code ?? ""} ${error.message}`);
-    return { error: "Could not look up the account. Run backend/sql/users-login.sql in Supabase, then try again." };
+    console.error("Customer login lookup failed:", { code: error.code ?? null });
+    return { error: "Could not check your account. Please try again." };
   }
   const row = data as (AccountRow & { id: string }) | null;
   if (!row) {

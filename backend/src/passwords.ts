@@ -2,6 +2,20 @@ import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 
 const passwordHashBytes = 64;
 
+export function passwordProblem(password: string, personal: string[]): string {
+  if (password.length < 8) {
+    return "Password needs at least 8 characters.";
+  }
+  if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+    return "Password needs uppercase, lowercase, a number, and a symbol.";
+  }
+  const lower = password.toLowerCase();
+  if (personal.some((part) => part.length >= 3 && lower.includes(part.toLowerCase()))) {
+    return "Password must not include your name, email, or mobile number.";
+  }
+  return "";
+}
+
 function derivePasswordHash(password: string, salt: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     scrypt(password, salt, passwordHashBytes, (error, key) => {

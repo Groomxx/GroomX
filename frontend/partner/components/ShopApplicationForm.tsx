@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import type { ImagePickerAsset } from "expo-image-picker";
 import * as Location from "expo-location";
+import { getUserFacingError } from "../../shared/api";
 import {
   PARTNER_TERMS_CLOSING,
   PARTNER_TERMS_INTRO,
@@ -163,7 +164,7 @@ export function ShopApplicationForm({
         });
       }
     } catch (reason) {
-      setLocationError(reason instanceof Error ? reason.message : "Could not read the device location.");
+      setLocationError(getUserFacingError(reason, "Could not read the device location. Please try again."));
     } finally {
       setLocationLoading(false);
     }
@@ -176,7 +177,7 @@ export function ShopApplicationForm({
       const selected = await pickShopPhotoAssets(photos.length);
       onPhotosChange([...photos, ...selected]);
     } catch (reason) {
-      setPhotoError(reason instanceof Error ? reason.message : "Could not read the selected shop photos.");
+      setPhotoError(getUserFacingError(reason, "Could not read the selected shop photos. Please try again."));
     } finally {
       setPhotoLoading(false);
     }

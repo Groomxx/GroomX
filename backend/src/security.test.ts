@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { scryptSync } from "node:crypto";
 import { test } from "node:test";
-import { hashPassword, passwordMatches } from "./passwords.ts";
+import { hashPassword, passwordMatches, passwordProblem } from "./passwords.ts";
 import { consumeRateLimit } from "./rateLimit.ts";
 
 test("password verification remains compatible with existing scrypt hashes", async () => {
@@ -13,6 +13,15 @@ test("password verification remains compatible with existing scrypt hashes", asy
   assert.equal(await passwordMatches("incorrect-password", stored), false);
   assert.equal(await passwordMatches(password, `${salt}:invalid`), false);
   assert.equal(await passwordMatches(password, await hashPassword(password)), true);
+});
+
+test("password policy rejects weak credentials and personal information", () => {
+  assert.equal(passwordProblem("Strong!Pass42", ["alex@example.com", "alex"]), "");
+  assert.equal(passwordProblem("short", []), "Password needs at least 8 characters.");
+  assert.equal(
+    passwordProblem("Alex!Pass42", ["alex@example.com", "alex"]),
+    "Password must not include your name, email, or mobile number.",
+  );
 });
 
 test("rate limits attempts per key until the window expires", () => {

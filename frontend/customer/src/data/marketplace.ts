@@ -1,4 +1,4 @@
-import { API_URL } from "./account";
+import { apiRequest } from "../../../shared/api";
 import type { CategoryId, Service, Shop, ShopOpeningHours } from "./shops";
 
 type PartnerShop = {
@@ -52,14 +52,12 @@ function toShop(partnerShop: PartnerShop): Shop {
 }
 
 export async function getVerifiedShops(): Promise<Shop[]> {
-  if (!API_URL) {
-    throw new Error("Set EXPO_PUBLIC_API_URL to the deployed GroomX API address.");
-  }
-
-  const response = await fetch(`${API_URL}/shops`);
-  const payload = (await response.json()) as { shops?: PartnerShop[]; error?: string };
-  if (!response.ok || !Array.isArray(payload.shops)) {
-    throw new Error(payload.error ?? "Could not load verified shops.");
+  const payload = await apiRequest<{ shops?: PartnerShop[] }>("/shops", {}, {
+    operation: "load verified shops",
+    fallback: "Could not load shops. Please try again.",
+  });
+  if (!Array.isArray(payload.shops)) {
+    throw new Error("Could not load shops. Please try again.");
   }
 
   return payload.shops.map(toShop);

@@ -13,6 +13,7 @@ import {
 import { getPartnerAnalytics, type AnalyticsPreset } from "./analytics.ts";
 import {
   BookingError,
+  cancelCustomerBooking,
   checkInPartnerBooking,
   createBooking,
   getAvailability,
@@ -35,6 +36,11 @@ import {
   findPartner,
   getCustomerAccountProfile,
   getPartnerAccountProfile,
+  updateCustomerAccountProfile,
+  updateAccountPasswordFromAuthSession,
+  updateCustomerProfilePhotoPath,
+  AccountPasswordUpdateError,
+  updatePartnerAccountProfile,
   type LoginBody,
 } from "./login.ts";
 import {
@@ -49,12 +55,26 @@ import {
   listVerifiedShops,
   removeUnattachedPartnerShopPhotos,
   savePartnerShopPhotos,
+  updatePartnerShopProfile,
   type ShopApplicationService,
   type ShopApplicationOpeningHour,
   type ShopApplicationBody,
 } from "./partner.ts";
+import {
+  parseCustomerProfilePhotoPath,
+  parsePartnerShopProfileUpdate,
+  parseProfileNameUpdate,
+  type PartnerShopProfileUpdate,
+  type ProfileNameUpdate,
+} from "./profileInputs.ts";
 import { createPartnerUser, createUser, type SignupBody } from "./signup.ts";
 import { PARTNER_PENDING_MESSAGE } from "./identity.ts";
+import { supabase } from "./supabase.ts";
+import {
+  listRecipientNotifications,
+  markRecipientNotificationsRead,
+  registerPushToken,
+} from "./notifications.ts";
 import { consumeRateLimit } from "./rateLimit.ts";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -132,6 +152,33 @@ function hasOnlyStringFields(value: unknown, fields: string[]): boolean {
 
 function isSignupBody(value: unknown): value is SignupBody {
   return hasOnlyStringFields(value, ["firstName", "secondName", "lastName", "phone", "email", "password"]);
+}
+
+function isProfileNameUpdateBody(value: unknown): value is ProfileNameUpdate {
+  return isRecord(value) &&
+    Object.keys(value).every((field) => ["firstName", "secondName", "lastName"].includes(field)) &&
+    typeof value.firstName === "string" &&
+    typeof value.secondName === "string" &&
+    typeof value.lastName === "string";
+}
+
+function isPartnerShopProfileUpdateBody(value: unknown): value is PartnerShopProfileUpdate {
+  const fields = ["name", "description", "address", "area", "city", "state", "postalCode"];
+  return isRecord(value) &&
+    Object.keys(value).every((field) => fields.includes(field)) &&
+    fields.every((field) => typeof value[field] === "string");
+}
+
+function isCustomerProfilePhotoBody(value: unknown): value is { photoPath: string } {
+  return isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    typeof value.photoPath === "string";
+}
+
+function isAccountPasswordUpdateBody(value: unknown): value is { password: string } {
+  return isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    typeof value.password === "string";
 }
 
 function isLoginBody(value: unknown): value is LoginBody {
@@ -479,16 +526,183 @@ async function handleCustomerAccount(req: IncomingMessage, res: ServerResponse):
   if (!session) {
     return;
   }
-  if (req.method !== "GET") {
-    send(res, 405, { error: "Use GET for this endpoint." }, { allow: "GET, OPTIONS" });
+  if (req.method === "GET") {
+    try {
+      send(res, 200, { account: await getCustomerAccountProfile(session.userId) });
+    } catch (error) {
+      console.error("Customer account details could not be loaded:", error);
+      send(res, 500, { error: "Could not load customer account details. Please try again." });
+    }
     return;
   }
+  if (req.method === "PATCH") {
+    const body = await readBody(req, res, isProfileNameUpdateBody);
+    if (!body) return;
+    const parsed = parseProfileNameUpdate(body);
+    if ("error" in parsed) {
+      send(res, 400, { error: parsed.error });
+      return;
+    }
+    try {
+      send(res, 200, {
+        account: await updateCustomerAccountProfile(session.userId, parsed.value),
+      });
+    } catch (error) {
+      console.error("Customer profile could not be updated:", error);
+      send(res, 500, { error: "Could not save your profile. Please try again." });
+    }
+    return;
+  }
+  send(res, 405, { error: "Use GET or PATCH for this endpoint." }, { allow: "GET, PATCH, OPTIONS" });
+}
 
+async function handleCustomerProfilePhoto(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const session = customerSession(req, res);
+  if (!session) return;
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use PATCH to update your profile photo." }, { allow: "PATCH, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, isCustomerProfilePhotoBody);
+  if (!body) return;
+  const parsed = parseCustomerProfilePhotoPath(session.userId, body.photoPath);
+  if ("error" in parsed) {
+    send(res, 400, { error: parsed.error });
+    return;
+  }
   try {
-    send(res, 200, { account: await getCustomerAccountProfile(session.userId) });
+    const account = await updateCustomerProfilePhotoPath(session.userId, parsed.value);
+    send(res, 200, { account });
   } catch (error) {
-    console.error("Customer account details could not be loaded:", error);
-    send(res, 500, { error: error instanceof Error ? error.message : "Could not load customer account details." });
+    console.error("Customer profile photo could not be updated:", error);
+    send(res, 500, { error: "Could not save your profile photo. Please try again." });
+  }
+}
+
+async function handleAccountPassword(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use PATCH to update your password." }, { allow: "PATCH, OPTIONS" });
+    return;
+  }
+  if (!allowAuthAttempt(req, res, "account-password-update", 5)) return;
+  const body = await readBody(req, res, isAccountPasswordUpdateBody);
+  if (!body) return;
+  const authorization = req.headers.authorization ?? "";
+  const accessToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  if (!accessToken) {
+    send(res, 401, { error: "Sign in again before updating your password." });
+    return;
+  }
+  try {
+    await updateAccountPasswordFromAuthSession(accessToken, body.password);
+    send(res, 200, { ok: true });
+  } catch (error) {
+    if (error instanceof AccountPasswordUpdateError) {
+      send(res, error.statusCode, { error: error.message });
+      return;
+    }
+    console.error("Account password could not be updated:", error);
+    send(res, 500, { error: "Could not update your password. Please try again." });
+  }
+}
+
+async function handleCustomerNotifications(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const session = customerSession(req, res);
+  if (!session) return;
+  if (req.method === "GET") {
+    try {
+      send(res, 200, { notifications: await listRecipientNotifications(session.userId, "customer") });
+    } catch (error) {
+      send(res, 500, { error: error instanceof Error ? error.message : "Could not load notifications." });
+    }
+    return;
+  }
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use GET or PATCH for notifications." }, { allow: "GET, PATCH, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, (value): value is { notificationIds: string[] } =>
+    isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    Array.isArray(value.notificationIds) &&
+    value.notificationIds.every((id) => typeof id === "string"),
+  );
+  if (!body) return;
+  try {
+    await markRecipientNotificationsRead(session.userId, "customer", body.notificationIds);
+    send(res, 200, { ok: true });
+  } catch (error) {
+    send(res, 500, { error: error instanceof Error ? error.message : "Could not update notifications." });
+  }
+}
+
+async function handlePartnerNotifications(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const session = await partnerSession(req, res);
+  if (!session) return;
+  if (req.method === "GET") {
+    try {
+      send(res, 200, { notifications: await listRecipientNotifications(session.userId, "partner") });
+    } catch (error) {
+      send(res, 500, { error: error instanceof Error ? error.message : "Could not load notifications." });
+    }
+    return;
+  }
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use GET or PATCH for notifications." }, { allow: "GET, PATCH, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, (value): value is { notificationIds: string[] } =>
+    isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    Array.isArray(value.notificationIds) &&
+    value.notificationIds.every((id) => typeof id === "string"),
+  );
+  if (!body) return;
+  try {
+    await markRecipientNotificationsRead(session.userId, "partner", body.notificationIds);
+    send(res, 200, { ok: true });
+  } catch (error) {
+    send(res, 500, { error: error instanceof Error ? error.message : "Could not update notifications." });
+  }
+}
+
+async function handlePushToken(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method !== "POST") {
+    send(res, 405, { error: "Use POST to register this device." }, { allow: "POST, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, (value): value is {
+    expoPushToken: string;
+    role: "customer" | "partner";
+    deviceId?: string;
+  } =>
+    isRecord(value) &&
+    typeof value.expoPushToken === "string" &&
+    (value.role === "customer" || value.role === "partner") &&
+    (value.deviceId === undefined || typeof value.deviceId === "string"),
+  );
+  if (!body) return;
+  const authorization = req.headers.authorization ?? "";
+  const accessToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  if (!accessToken) {
+    send(res, 401, { error: "Sign in again before registering notifications." });
+    return;
+  }
+  const { data, error } = await supabase.auth.getUser(accessToken);
+  if (error || !data.user) {
+    send(res, 401, { error: "Your notification sign-in session is invalid." });
+    return;
+  }
+  try {
+    await registerPushToken({
+      authUserId: data.user.id,
+      role: body.role,
+      expoPushToken: body.expoPushToken,
+      deviceId: body.deviceId,
+    });
+    send(res, 200, { ok: true });
+  } catch (error) {
+    send(res, 400, { error: error instanceof Error ? error.message : "Could not register this device." });
   }
 }
 
@@ -542,6 +756,21 @@ async function handleCustomerBookings(req: IncomingMessage, res: ServerResponse)
     send(res, 201, { booking: await createBooking(session.userId, body) });
   } catch (error) {
     sendBookingError(res, error, "Could not create this booking.");
+  }
+}
+
+async function handleCustomerBookingCancel(req: IncomingMessage, res: ServerResponse, bookingId: string): Promise<void> {
+  const session = customerSession(req, res);
+  if (!session) return;
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use PATCH to cancel this booking." }, { allow: "PATCH, OPTIONS" });
+    return;
+  }
+  try {
+    await cancelCustomerBooking(session.userId, bookingId);
+    send(res, 200, { ok: true });
+  } catch (error) {
+    sendBookingError(res, error, "Could not cancel this booking.");
   }
 }
 
@@ -685,16 +914,64 @@ async function handleRazorpayWebhook(req: IncomingMessage, res: ServerResponse):
 async function handlePartnerAccount(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const session = await partnerSession(req, res, true);
   if (!session) return;
-  if (req.method !== "GET") {
-    send(res, 405, { error: "Use GET to load partner account details." }, { allow: "GET, OPTIONS" });
+  if (req.method === "GET") {
+    try {
+      const account = await getPartnerAccountProfile(session.userId);
+      send(res, 200, { account });
+    } catch (error) {
+      console.error("Partner account could not be loaded:", error);
+      send(res, 500, { error: "Could not load your Partner account details. Please try again." });
+    }
+    return;
+  }
+  if (req.method === "PATCH") {
+    const body = await readBody(req, res, isProfileNameUpdateBody);
+    if (!body) return;
+    const parsed = parseProfileNameUpdate(body);
+    if ("error" in parsed) {
+      send(res, 400, { error: parsed.error });
+      return;
+    }
+    try {
+      const account = await updatePartnerAccountProfile(session.userId, parsed.value);
+      send(res, 200, { account });
+    } catch (error) {
+      console.error("Partner profile could not be updated:", error);
+      send(res, 500, { error: "Could not save your Partner profile. Please try again." });
+    }
+    return;
+  }
+  send(res, 405, { error: "Use GET or PATCH for this endpoint." }, { allow: "GET, PATCH, OPTIONS" });
+}
+
+async function handlePartnerShopProfile(
+  req: IncomingMessage,
+  res: ServerResponse,
+  shopId: string,
+): Promise<void> {
+  const session = await partnerSession(req, res, true);
+  if (!session) return;
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use PATCH to update shop details." }, { allow: "PATCH, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, isPartnerShopProfileUpdateBody);
+  if (!body) return;
+  const parsed = parsePartnerShopProfileUpdate(body);
+  if ("error" in parsed) {
+    send(res, 400, { error: parsed.error });
     return;
   }
   try {
-    const account = await getPartnerAccountProfile(session.userId);
-    send(res, 200, { account });
+    const result = await updatePartnerShopProfile(session.userId, shopId, parsed.value);
+    if ("error" in result) {
+      send(res, 400, result);
+      return;
+    }
+    send(res, 200, result);
   } catch (error) {
-    console.error("Partner account could not be loaded:", error);
-    send(res, 500, { error: "Could not load your partner account details." });
+    console.error("Partner shop details could not be updated:", error);
+    send(res, 500, { error: "Could not save your shop details. Please try again." });
   }
 }
 
@@ -991,12 +1268,37 @@ const server = createServer((req, res) => {
     void handleAvailability(url, res);
     return;
   }
+  if (path === "/customer/account/photo") {
+    void handleCustomerProfilePhoto(req, res);
+    return;
+  }
+  if (path === "/auth/password") {
+    void handleAccountPassword(req, res);
+    return;
+  }
+  if (path === "/customer/notifications") {
+    void handleCustomerNotifications(req, res);
+    return;
+  }
+  if (path === "/partner/notifications") {
+    void handlePartnerNotifications(req, res);
+    return;
+  }
+  if (path === "/push-tokens") {
+    void handlePushToken(req, res);
+    return;
+  }
   if (path === "/customer/account") {
     void handleCustomerAccount(req, res);
     return;
   }
   if (path === "/bookings") {
     void handleCustomerBookings(req, res);
+    return;
+  }
+  const customerCancelMatch = /^\/bookings\/([^/]+)\/cancel$/.exec(path);
+  if (customerCancelMatch) {
+    void handleCustomerBookingCancel(req, res, decodeURIComponent(customerCancelMatch[1]));
     return;
   }
   if (path === "/partner/bookings") {
@@ -1034,9 +1336,13 @@ const server = createServer((req, res) => {
     }
     return;
   }
-  const partnerShopDeleteMatch = path.match(/^\/partner\/shops\/([0-9a-f-]+)$/i);
-  if (partnerShopDeleteMatch && req.method === "DELETE") {
-    void handleDeletePartnerShop(req, res, partnerShopDeleteMatch[1]);
+  const partnerShopMatch = path.match(/^\/partner\/shops\/([0-9a-f-]+)$/i);
+  if (partnerShopMatch) {
+    if (req.method === "DELETE") {
+      void handleDeletePartnerShop(req, res, partnerShopMatch[1]);
+    } else {
+      void handlePartnerShopProfile(req, res, partnerShopMatch[1]);
+    }
     return;
   }
   const partnerBookingMatch = path.match(/^\/partner\/bookings\/([0-9a-f-]+)$/i);

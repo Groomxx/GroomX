@@ -1,11 +1,42 @@
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Image,
+  Linking,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { getCustomerAccountProfile, type CustomerAccountProfile, type SignedInCustomer } from "../data/account";
+import type { ImagePickerAsset } from "expo-image-picker";
+import { getUserFacingError } from "../../../shared/api";
+import { PasswordUpdateScreen } from "./PasswordUpdateScreen";
+import {
+  getCustomerAccountProfile,
+  updateCustomerProfilePhoto,
+  updateCustomerAccountProfile,
+  type CustomerAccountProfile,
+  type SignedInCustomer,
+} from "../data/account";
+import {
+  getCustomerProfilePhotoUrl,
+  pickCustomerProfilePhoto,
+  removeCustomerProfilePhoto,
+  uploadCustomerProfilePhoto,
+  type CustomerPhotoSource,
+} from "../data/profilePhoto";
 import { formatRupees } from "../data/shops";
-import { getCustomerBookings, type CustomerBooking } from "../data/slots";
+import { cancelCustomerBooking, getCustomerBookings, type CustomerBooking } from "../data/slots";
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme, type AppColors } from "../ui/theme";
+import {
+  getCustomerNotifications,
+  markCustomerNotificationsRead,
+  type GroomXNotification,
+} from "../../../shared/notifications";
 
 type AccountScreenProps = {
   customer: SignedInCustomer;
@@ -50,7 +81,22 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
   const [profileError, setProfileError] = useState("");
   const [loading, setLoading] = useState(true);
   const [profileLoading, setProfileLoading] = useState(true);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [firstName, setFirstName] = useState("");
+  const [secondName, setSecondName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [profilePhotoUrl, setProfilePhotoUrl] = useState("");
+  const [selectedPhoto, setSelectedPhoto] = useState<ImagePickerAsset | null>(null);
+  const [photoPickerOpen, setPhotoPickerOpen] = useState(false);
+  const [savingPhoto, setSavingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [photoNotice, setPhotoNotice] = useState("");
   const [showBookings, setShowBookings] = useState(false);
+  const [settingPassword, setSettingPassword] = useState(false);
+  const [passwordNotice, setPasswordNotice] = useState("");
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<GroomXNotification[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -62,7 +108,7 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
       })
       .catch((reason: unknown) => {
         if (active) {
-          setError(reason instanceof Error ? reason.message : "Could not load bookings.");
+          setError(getUserFacingError(reason, "Could not load your bookings. Please try again."));
         }
       })
       .finally(() => {
@@ -82,11 +128,24 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
         if (active) {
           setAccountProfile(result);
           setProfileError("");
+          setProfilePhotoUrl("");
+          setPhotoError("");
+          if (result.photoPath) {
+            void getCustomerProfilePhotoUrl(result.photoPath)
+              .then((url) => {
+                if (active) setProfilePhotoUrl(url);
+              })
+              .catch((reason: unknown) => {
+                if (active) {
+                  setPhotoError(getUserFacingError(reason, "Could not load your profile photo. Please try again."));
+                }
+              });
+          }
         }
       })
       .catch((reason: unknown) => {
         if (active) {
-          setProfileError(reason instanceof Error ? reason.message : "Could not load account details.");
+          setProfileError(getUserFacingError(reason, "Could not load account details. Please try again."));
         }
       })
       .finally(() => {
@@ -98,6 +157,18 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
       active = false;
     };
   }, [customerToken]);
+
+  useEffect(() => {
+    let active = true;
+    getCustomerNotifications(customerToken)
+      .then((result) => {
+        if (active) setNotifications(result.notifications);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [customerToken, notificationsOpen]);
 
   const activeCount = bookings.filter((booking) => (
     ["pending_payment", "pending_approval", "confirmed"].includes(booking.status)
@@ -144,6 +215,125 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
       icon: "calendar-month-outline" as const,
     },
   ];
+
+  function startEditingProfile() {
+    if (!accountProfile) return;
+    setFirstName(accountProfile.firstName);
+    setSecondName(accountProfile.secondName ?? "");
+    setLastName(accountProfile.lastName);
+    setProfileError("");
+    setPhotoError("");
+    setPhotoNotice("");
+    setSelectedPhoto(null);
+    setEditingProfile(true);
+  }
+
+  async function saveProfile() {
+    setProfileError("");
+    setSavingProfile(true);
+    try {
+      const updated = await updateCustomerAccountProfile(customerToken, {
+        firstName,
+        secondName,
+        lastName,
+      });
+      setAccountProfile(updated);
+      setEditingProfile(false);
+    } catch (reason) {
+      setProfileError(getUserFacingError(reason, "Could not save your profile. Please try again."));
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
+  async function chooseProfilePhoto(source: CustomerPhotoSource) {
+    setPhotoPickerOpen(false);
+    setPhotoError("");
+    setPhotoNotice("");
+    try {
+      const photo = await pickCustomerProfilePhoto(source);
+      if (photo) setSelectedPhoto(photo);
+    } catch (reason) {
+      setPhotoError(getUserFacingError(reason, "Could not select a profile photo. Please try again."));
+    }
+  }
+
+  async function cancelBooking(bookingId: string) {
+    setError("");
+    try {
+      await cancelCustomerBooking(customerToken, bookingId);
+      setBookings(await getCustomerBookings(customerToken));
+    } catch (reason) {
+      setError(getUserFacingError(reason, "Could not cancel this booking."));
+    }
+  }
+
+  async function saveProfilePhoto() {
+    if (!accountProfile || !selectedPhoto) return;
+    setSavingPhoto(true);
+    setPhotoError("");
+    setPhotoNotice("");
+    let uploadedPath = "";
+    try {
+      uploadedPath = await uploadCustomerProfilePhoto(accountProfile.id, selectedPhoto);
+      let updated: CustomerAccountProfile;
+      try {
+        updated = await updateCustomerProfilePhoto(customerToken, uploadedPath);
+      } catch (reason) {
+        try {
+          const current = await getCustomerAccountProfile(customerToken);
+          if (current.photoPath === uploadedPath) {
+            updated = current;
+          } else {
+            await removeCustomerProfilePhoto(accountProfile.id, uploadedPath);
+            throw reason;
+          }
+        } catch (verificationError) {
+          if (verificationError !== reason) {
+            console.error("Could not verify customer profile photo persistence:", {
+              errorName: verificationError instanceof Error ? verificationError.name : "unknown",
+            });
+            setPhotoNotice("Upload status could not be confirmed; your previous photo has been kept.");
+          }
+          throw reason;
+        }
+      }
+
+      setAccountProfile(updated);
+      setProfilePhotoUrl(selectedPhoto.uri);
+      setSelectedPhoto(null);
+      setPhotoNotice("Profile photo updated.");
+      if (accountProfile.photoPath && accountProfile.photoPath !== uploadedPath) {
+        try {
+          await removeCustomerProfilePhoto(accountProfile.id, accountProfile.photoPath);
+        } catch {
+          setPhotoNotice("Profile photo updated. The previous photo could not be removed right now.");
+        }
+      }
+      try {
+        setProfilePhotoUrl(await getCustomerProfilePhotoUrl(uploadedPath));
+      } catch (reason) {
+        setPhotoError(getUserFacingError(reason, "Could not refresh the profile photo preview."));
+      }
+    } catch (reason) {
+      setPhotoError(getUserFacingError(reason, "Could not upload your profile photo. Please try again."));
+    } finally {
+      setSavingPhoto(false);
+    }
+  }
+
+  if (settingPassword) {
+    return (
+      <PasswordUpdateScreen
+        mode="account"
+        onBack={() => setSettingPassword(false)}
+        onComplete={() => {
+          setSettingPassword(false);
+          setPasswordNotice("Your password has been updated.");
+        }}
+      />
+    );
+  }
 
   return (
     <Screen>
@@ -233,6 +423,15 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
                   <Text style={styles.paymentButtonText}>Complete Payment</Text>
                 </Pressable>
               ) : null}
+              {["pending_payment", "pending_approval", "confirmed"].includes(booking.status) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void cancelBooking(booking.id)}
+                  style={[styles.profileAction, styles.profileActionSecondary]}
+                >
+                  <Text style={styles.profileActionSecondaryText}>Cancel booking</Text>
+                </Pressable>
+              ) : null}
             </View>
           ))}
           <Pressable
@@ -247,11 +446,65 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
       ) : (
         <>
           <BackLink label="Home" onPress={onBack} />
+          <View style={{ alignItems: "flex-end" }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${notifications.filter((item) => !item.isRead).length} unread notifications`}
+              onPress={async () => {
+                setNotificationsOpen((open) => !open);
+                const unread = notifications.filter((item) => !item.isRead).map((item) => item.id);
+                if (!notificationsOpen && unread.length > 0) {
+                  await markCustomerNotificationsRead(customerToken, unread);
+                  setNotifications((current) => current.map((item) =>
+                    unread.includes(item.id) ? { ...item, isRead: true } : item,
+                  ));
+                }
+              }}
+              style={styles.profileAction}
+            >
+              <MaterialCommunityIcons name="bell-outline" size={22} color={colors.accent} />
+            </Pressable>
+          </View>
+          {notificationsOpen ? (
+            <View style={styles.profileCard}>
+              <Text style={styles.detailLabel}>Notifications</Text>
+              {notifications.length === 0 ? (
+                <Text style={styles.profileNote}>No notifications yet.</Text>
+              ) : notifications.slice(0, 20).map((item) => (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setNotificationsOpen(false);
+                    setShowBookings(Boolean(item.bookingId));
+                  }}
+                  style={[styles.detailCard, !item.isRead && { borderColor: colors.accent }]}
+                >
+                  <Text style={styles.detailLabel}>{item.title}</Text>
+                  <Text style={styles.detailValue}>{item.message}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
 
           <View style={styles.hero}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{initials}</Text>
-            </View>
+            <Pressable
+              accessibilityRole={editingProfile ? "button" : undefined}
+              accessibilityLabel={editingProfile ? "Choose a profile photo" : undefined}
+              disabled={!editingProfile}
+              onPress={() => setPhotoPickerOpen(true)}
+              style={[styles.avatar, editingProfile && styles.avatarEditable]}
+            >
+              {selectedPhoto || profilePhotoUrl ? (
+                <Image
+                  accessibilityLabel="Customer profile photo preview"
+                  source={{ uri: selectedPhoto?.uri ?? profilePhotoUrl }}
+                  style={styles.avatarImage}
+                />
+              ) : (
+                <Text style={styles.avatarText}>{initials}</Text>
+              )}
+            </Pressable>
             <View style={styles.heroCopy}>
               <Text style={styles.eyebrow}>CUSTOMER ACCOUNT</Text>
               <Text style={styles.name}>{profileName}</Text>
@@ -302,21 +555,118 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
           <View style={styles.profileCard}>
             <View style={styles.sectionHeading}>
               <Text style={styles.sectionTitle}>Account details</Text>
-              {profileLoading
-                ? <ActivityIndicator color={colors.accent} size="small" />
-                : <MaterialCommunityIcons name="account-circle-outline" size={22} color={colors.accent} />}
+              {profileLoading ? (
+                <ActivityIndicator color={colors.accent} size="small" />
+              ) : editingProfile ? null : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit profile"
+                  disabled={!accountProfile}
+                  onPress={startEditingProfile}
+                  style={styles.editProfileButton}
+                >
+                  <MaterialCommunityIcons name="pencil-outline" size={17} color={colors.accent} />
+                  <Text style={styles.editProfileText}>Edit</Text>
+                </Pressable>
+              )}
             </View>
             {profileError ? <Text style={styles.error}>{profileError}</Text> : null}
-            <View style={styles.detailGrid}>
-              {profileDetails.map((item) => (
-                <View key={item.label} style={styles.detailCard}>
-                  <MaterialCommunityIcons name={item.icon} size={18} color={colors.accent} />
-                  <Text style={styles.detailLabel}>{item.label}</Text>
-                  <Text style={styles.detailValue}>{item.value}</Text>
+            {!editingProfile && photoError ? <Text style={styles.error}>{photoError}</Text> : null}
+            {editingProfile ? (
+              <View style={styles.profileForm}>
+                <Text style={styles.profileNote}>Tap your profile photo above to choose an image or take a new one.</Text>
+                {photoError ? <Text style={styles.error}>{photoError}</Text> : null}
+                {photoNotice ? <Text style={styles.profileNote}>{photoNotice}</Text> : null}
+                {selectedPhoto ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={savingPhoto}
+                    onPress={() => void saveProfilePhoto()}
+                    style={[styles.profileAction, savingPhoto && styles.profileActionDisabled]}
+                  >
+                    <Text style={styles.profileActionText}>
+                      {savingPhoto ? "Uploading photo..." : "Upload profile photo"}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                <TextInput
+                  accessibilityLabel="First name"
+                  autoCapitalize="words"
+                  editable={!savingProfile}
+                  onChangeText={setFirstName}
+                  placeholder="First name"
+                  style={styles.profileInput}
+                  value={firstName}
+                />
+                <TextInput
+                  accessibilityLabel="Second name"
+                  autoCapitalize="words"
+                  editable={!savingProfile}
+                  onChangeText={setSecondName}
+                  placeholder="Second name (optional)"
+                  style={styles.profileInput}
+                  value={secondName}
+                />
+                <TextInput
+                  accessibilityLabel="Last name"
+                  autoCapitalize="words"
+                  editable={!savingProfile}
+                  onChangeText={setLastName}
+                  placeholder="Last name"
+                  style={styles.profileInput}
+                  value={lastName}
+                />
+                <Text style={styles.profileNote}>
+                  Email and phone changes require verification and aren&apos;t available here yet.
+                </Text>
+                <View style={styles.profileActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={savingProfile || savingPhoto}
+                    onPress={() => {
+                      setEditingProfile(false);
+                      setSelectedPhoto(null);
+                      setPhotoError("");
+                      setPhotoNotice("");
+                    }}
+                    style={[styles.profileAction, styles.profileActionSecondary]}
+                  >
+                    <Text style={styles.profileActionSecondaryText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={savingProfile || savingPhoto}
+                    onPress={() => void saveProfile()}
+                    style={[styles.profileAction, savingProfile && styles.profileActionDisabled]}
+                  >
+                    <Text style={styles.profileActionText}>{savingProfile ? "Saving..." : "Save changes"}</Text>
+                  </Pressable>
                 </View>
-              ))}
-            </View>
+              </View>
+            ) : (
+              <View style={styles.detailGrid}>
+                {profileDetails.map((item) => (
+                  <View key={item.label} style={styles.detailCard}>
+                    <MaterialCommunityIcons name={item.icon} size={18} color={colors.accent} />
+                    <Text style={styles.detailLabel}>{item.label}</Text>
+                    <Text style={styles.detailValue}>{item.value}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
           </View>
+
+          {passwordNotice ? <Text style={styles.profileNote}>{passwordNotice}</Text> : null}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setPasswordNotice("");
+              setSettingPassword(true);
+            }}
+            style={styles.profileAction}
+          >
+            <Text style={styles.profileActionText}>Set or change password</Text>
+          </Pressable>
 
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <Pressable
@@ -329,6 +679,44 @@ export function AccountScreen({ customer, customerToken, onBack, onLogout }: Acc
           </Pressable>
         </>
       )}
+      <Modal
+        animationType="slide"
+        onRequestClose={() => setPhotoPickerOpen(false)}
+        transparent
+        visible={photoPickerOpen}
+      >
+        <View style={styles.photoModalBackdrop}>
+          <Pressable
+            accessibilityLabel="Close photo options"
+            onPress={() => setPhotoPickerOpen(false)}
+            style={styles.photoModalDismiss}
+          />
+          <View style={styles.photoModalSheet}>
+            <Text style={styles.photoModalTitle}>Profile photo</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void chooseProfilePhoto("gallery")}
+              style={styles.photoOption}
+            >
+              <Text style={styles.photoOptionText}>Choose from gallery</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void chooseProfilePhoto("camera")}
+              style={styles.photoOption}
+            >
+              <Text style={styles.photoOptionText}>Take a photo</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setPhotoPickerOpen(false)}
+              style={[styles.photoOption, styles.photoCancelOption]}
+            >
+              <Text style={styles.photoCancelText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </Screen>
   );
 }
@@ -351,7 +739,16 @@ function createAccountStyles(colors: AppColors) {
       borderRadius: 18,
       height: 58,
       justifyContent: "center",
+      overflow: "hidden",
       width: 58,
+    },
+    avatarEditable: {
+      borderColor: colors.line,
+      borderWidth: 2,
+    },
+    avatarImage: {
+      height: "100%",
+      width: "100%",
     },
     avatarText: {
       color: colors.accentText,
@@ -460,6 +857,116 @@ function createAccountStyles(colors: AppColors) {
       borderWidth: 1,
       marginTop: 16,
       padding: 14,
+    },
+    editProfileButton: {
+      alignItems: "center",
+      flexDirection: "row",
+      gap: 5,
+      paddingHorizontal: 8,
+      paddingVertical: 6,
+    },
+    editProfileText: {
+      color: colors.accent,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    profileForm: {
+      gap: 10,
+    },
+    profileInput: {
+      backgroundColor: colors.surface,
+      borderColor: colors.line,
+      borderRadius: 10,
+      borderWidth: 1,
+      color: colors.text,
+      minHeight: 46,
+      paddingHorizontal: 12,
+    },
+    profileNote: {
+      color: colors.muted,
+      fontSize: 12,
+      lineHeight: 17,
+    },
+    profileActions: {
+      flexDirection: "row",
+      gap: 10,
+      marginTop: 2,
+    },
+    profileAction: {
+      alignItems: "center",
+      backgroundColor: colors.accent,
+      borderRadius: 10,
+      flex: 1,
+      justifyContent: "center",
+      minHeight: 44,
+      paddingHorizontal: 10,
+    },
+    profileActionSecondary: {
+      backgroundColor: colors.surface,
+      borderColor: colors.line,
+      borderWidth: 1,
+    },
+    profileActionText: {
+      color: colors.accentText,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    profileActionSecondaryText: {
+      color: colors.text,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    profileActionDisabled: {
+      opacity: 0.6,
+    },
+    photoModalBackdrop: {
+      backgroundColor: "rgba(0, 0, 0, 0.4)",
+      flex: 1,
+      justifyContent: "flex-end",
+    },
+    photoModalDismiss: {
+      bottom: 0,
+      left: 0,
+      position: "absolute",
+      right: 0,
+      top: 0,
+    },
+    photoModalSheet: {
+      backgroundColor: colors.card,
+      borderColor: colors.line,
+      borderTopLeftRadius: 20,
+      borderTopRightRadius: 20,
+      borderWidth: 1,
+      gap: 8,
+      padding: 18,
+      paddingBottom: 28,
+    },
+    photoModalTitle: {
+      color: colors.text,
+      fontSize: 18,
+      fontWeight: "800",
+      marginBottom: 4,
+    },
+    photoOption: {
+      alignItems: "center",
+      backgroundColor: colors.surface,
+      borderRadius: 11,
+      justifyContent: "center",
+      minHeight: 48,
+      paddingHorizontal: 12,
+    },
+    photoOptionText: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: "700",
+    },
+    photoCancelOption: {
+      backgroundColor: "transparent",
+    },
+    photoCancelText: {
+      color: colors.accent,
+      fontSize: 14,
+      fontWeight: "700",
     },
     detailGrid: {
       flexDirection: "row",

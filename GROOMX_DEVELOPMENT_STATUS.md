@@ -331,6 +331,9 @@ delivery/verification remain.
 - Partner personal names and shop name, description, full address, contact phone, and opening
   hours are editable through owned-shop endpoints.
 - Day-wise opening and closing hours are now included in the partner shop update contract and UI.
+- Partner shop cards and management previews display the existing public shop photo URLs as
+  cropped image previews, with a storefront placeholder on missing or broken images; photo upload
+  and storage records are unchanged.
 - Protected verification, ownership, services, pricing, capacity, and map fields remain non-editable.
 
 ### Notifications
@@ -370,6 +373,11 @@ delivery/verification remain.
   routes exist.
 - The shared frontend previously converted 404 into a generic temporary-service error. Local
   changes now provide a password endpoint-specific message and sanitized 404 diagnostics.
+- A subsequent Render deployment on Node 24 failed during startup because Node's strip-only
+  TypeScript runtime does not support a constructor parameter property in
+  `backend/src/login.ts`. The property is now declared and assigned explicitly; the runtime import
+  check, backend tests, and backend type-check pass locally. This fix is uncommitted and has not
+  been redeployed.
 - Deploy the intended backend commit to the correct Render service/branch, then verify GET
   `/auth/password` returns 405 and unauthenticated notification GETs return 401.
 

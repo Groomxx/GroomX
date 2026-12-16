@@ -45,12 +45,15 @@ export type CustomerAccountProfile = AccountProfile & {
 };
 
 export class AccountPasswordUpdateError extends Error {
+  readonly statusCode: number;
+
   constructor(
     message: string,
-    readonly statusCode: number,
+    statusCode: number,
   ) {
     super(message);
     this.name = "AccountPasswordUpdateError";
+    this.statusCode = statusCode;
   }
 }
 

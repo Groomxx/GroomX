@@ -1,15 +1,20 @@
 PROJECT: GroomX
 
 CURRENT PHASE:
-PHASE 02: Fix Partner Shop Schedule Persistence
+PHASE 03: Fix Booking Availability and Chair Capacity
 
 PHASE STATUS:
-Local source fix implemented and automated checks passed; blocked on live Render deployment and authenticated persistence verification
+Phase 3 local interval and trigger implementation complete; migration live testing blocked by unavailable local Supabase runtime
 
 LAST COMPLETED PHASE:
-PHASE 01: Complete Project Audit and Baseline
+Phase 3 implementation is not marked completed; Phase 1 remains the last completed phase
 
 COMPLETED WORK:
+- Added interval-overlap chair occupancy calculation.
+- Excluded slot starts whose service duration exceeds shop closing time.
+- Added an additive database trigger migration for atomic overlapping interval enforcement.
+- Included checked-in bookings in availability.
+- Added a booking-table Realtime refresh subscription to the customer slot screen.
 - Configured local backend watch mode on port 3000.
 - Configured Expo local emulator and physical-device API modes.
 - Added the local development startup scripts and documentation.
@@ -39,7 +44,7 @@ DATABASE CHANGES:
 TEST RESULTS:
 - Frontend lint: passed.
 - Frontend TypeScript: passed.
-- Backend tests: 20 passed.
+- Backend tests: 22 passed.
 - Backend TypeScript: passed.
 - Supabase migration list: local and remote migrations aligned.
 - Supabase dry run: remote database up to date.

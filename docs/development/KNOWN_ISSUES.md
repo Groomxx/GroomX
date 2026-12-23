@@ -26,6 +26,8 @@
 - Exact live booking concurrency behavior
 - Live notification delivery in foreground/background/terminated states
 - Live shop schedule database persistence
+- Live overlapping-duration booking capacity
+- Live database trigger concurrency protection
 - Live local backend from a physical Android device
 - Cross-screen theme contrast
 - Admin layout on narrow screens

@@ -2,6 +2,18 @@
 
 ## 2026-12-23
 
+### Phase 3 — Fix Booking Availability and Chair Capacity
+
+- Replaced exact-start-only availability capacity counting with interval overlap counting.
+- Prevented proposed bookings from extending past a shop's closing time.
+- Added an additive migration that locks the shop row and rejects overlapping overcapacity bookings.
+- Included checked-in bookings in active availability.
+- Added immediate customer-slot refresh through Supabase booking Realtime changes.
+- Added the `bookings` table to the pending migration's Realtime publication block.
+- Added an overlapping-duration unit test.
+- Backend tests, lint, TypeScript, and migration dry-run completed.
+- The migration was not applied and live concurrency was not tested.
+
 ### Phase 2 — Fix Partner Shop Schedule Persistence
 
 - Replaced the failing generic shop-profile request guard with shared payload validation for `phone` and `openingHours`.

@@ -5,7 +5,7 @@ import { getBookingPriceBreakdown } from "../../frontend/shared/bookingPricing.t
 import {
   getIstDateTime,
   getOperatingWindowForDay,
-  getRemainingCapacityForSlot,
+  getRemainingCapacityForInterval,
   getSlotStartMinutes,
   weekdays,
 } from "./bookingTiming.ts";
@@ -305,7 +305,7 @@ export async function getAvailability(
     .from("bookings")
     .select("starts_at, ends_at, booking_status, expires_at")
     .eq("shop_id", shopId)
-    .in("booking_status", ["confirmed", "pending_payment", "pending_approval"])
+    .in("booking_status", ["confirmed", "checked_in", "pending_payment", "pending_approval"])
     .gte("starts_at", startsAtDay)
     .lt("starts_at", endsAtDay);
 
@@ -317,21 +317,26 @@ export async function getAvailability(
   const now = Date.now();
   const active = (bookings ?? []).filter((booking) =>
     booking.booking_status === "confirmed" ||
+    booking.booking_status === "checked_in" ||
     (booking.expires_at && new Date(booking.expires_at).getTime() > now),
   );
   const slots: Slot[] = [];
   for (const startMinute of getSlotStartMinutes(opensAt, closesAt)) {
     const startsAt = getIstDateTime(dateValue, startMinute);
-    if (startsAt.getTime() <= now) {
+    const endsAt = getIstDateTime(dateValue, startMinute + totalMinutes);
+    if (
+      startsAt.getTime() <= now ||
+      endsAt.getTime() > getIstDateTime(dateValue, closesAt).getTime()
+    ) {
       continue;
     }
 
-    const remainingCapacity = getRemainingCapacityForSlot(
+    const remainingCapacity = getRemainingCapacityForInterval(
       shop.booking_capacity,
       startsAt,
+      endsAt,
       active,
     );
-    const endsAt = getIstDateTime(dateValue, startMinute + totalMinutes);
     slots.push({
       startsAt: startsAt.toISOString(),
       endsAt: endsAt.toISOString(),

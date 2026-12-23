@@ -45,3 +45,16 @@ Private buckets must remain protected. Storage access is also covered by policie
 ## Migration status
 
 Thirteen migrations are present and all match remote migration history. A `db push --dry-run` confirmed the remote database is up to date. No schema write was performed during Phase 1.
+
+## Phase 3 interval capacity migration
+
+An additive migration `20261223120000_booking_interval_capacity.sql` is present but not applied.
+
+It adds a before-insert/update trigger that:
+
+- Locks the verified shop row.
+- Counts active overlapping intervals rather than exact starts.
+- Releases capacity for cancelled and expired rows because those statuses are excluded.
+- Raises `SLOT_UNAVAILABLE` for overcapacity intervals.
+
+No production migration or record write was performed.

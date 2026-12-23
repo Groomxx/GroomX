@@ -157,4 +157,6 @@ The repository has substantial implemented functionality, but implementation sta
 
 Phase 1 was completed. The Phase 2 source fix adds `phone` and `openingHours` to the shared partner shop PATCH validation, canonicalizes weekday drafts, normalizes closed-day times to null, and re-fetches saved shop data after PATCH success. The browser-proven live Render 400 remains unverified against a deployed fix, and Phase 2 remains blocked until authenticated PATCH and app-restart persistence verification pass.
 
+Phase 3 now has local interval-overlap availability logic and an additive database trigger migration. It is not completed until the migration is applied to an isolated development database and live overlap, cancellation, expiry, and Android tests pass.
+
 Phase 3 onward must proceed only one phase at a time and only after owner approval.

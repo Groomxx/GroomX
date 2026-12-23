@@ -24,6 +24,7 @@ import {
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
 import { getUserFacingError } from "../../../shared/api";
+import { getSupabaseClient } from "../../../shared/supabase";
 import { getBookingPriceBreakdownFromRupees } from "../../../shared/bookingPricing";
 
 type SlotsScreenProps = {
@@ -162,6 +163,35 @@ export function SlotsScreen({
       availabilityRequestId.current += 1;
     };
   }, [shop.id, selectedDate, serviceIdsKey]);
+
+  useEffect(() => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    const channel = supabase.channel(`groomx-bookings-${shop.id}-${selectedDate}`);
+    channel
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "bookings",
+          filter: `shop_id=eq.${shop.id}`,
+        },
+        () => {
+          void loadAvailability(true);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel).catch((reason: unknown) => {
+        console.warn("Could not clean up booking availability realtime channel.", {
+          errorName: reason instanceof Error ? reason.name : "unknown",
+        });
+      });
+    };
+  }, [shop.id, selectedDate, loadAvailability]);
 
   useEffect(() => {
     if (!timePickerOpen) {

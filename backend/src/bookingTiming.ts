@@ -89,3 +89,29 @@ export function getRemainingCapacityForSlot(
   ).length;
   return Math.max(0, capacity - reservationsForSlot);
 }
+
+export function getRemainingCapacityForInterval(
+  capacity: number,
+  startsAt: Date,
+  endsAt: Date,
+  bookings: readonly { starts_at: string; ends_at: string }[],
+): number {
+  if (
+    !Number.isInteger(capacity) ||
+    capacity < 0 ||
+    !Number.isFinite(startsAt.getTime()) ||
+    !Number.isFinite(endsAt.getTime()) ||
+    endsAt.getTime() <= startsAt.getTime()
+  ) {
+    return 0;
+  }
+  const overlapping = bookings.filter((booking) => {
+    const bookingStartsAt = new Date(booking.starts_at).getTime();
+    const bookingEndsAt = new Date(booking.ends_at).getTime();
+    if (!Number.isFinite(bookingStartsAt) || !Number.isFinite(bookingEndsAt)) {
+      return false;
+    }
+    return bookingStartsAt < endsAt.getTime() && bookingEndsAt > startsAt.getTime();
+  }).length;
+  return Math.max(0, capacity - overlapping);
+}

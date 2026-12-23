@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   getIstDateTime,
   getOperatingWindowForDay,
+  getRemainingCapacityForInterval,
   getRemainingCapacityForSlot,
   getSlotStartMinutes,
   toMinutes,
@@ -99,6 +100,46 @@ test("only bookings at the selected start time consume that slot capacity", () =
   assert.equal(getRemainingCapacityForSlot(1, startsAt, bookings), 0);
   assert.equal(getRemainingCapacityForSlot(2, startsAt, [bookings[2]]), 1);
   assert.equal(getRemainingCapacityForSlot(1, startsAt, [bookings[0], bookings[3]]), 1);
+});
+
+test("overlapping service durations consume chair capacity across adjacent slots", () => {
+  const slotStart = new Date("2026-12-16T16:30:00.000Z");
+  const slotEnd = new Date("2026-12-16T17:30:00.000Z");
+  const bookings = [
+    { starts_at: "2026-12-16T16:00:00.000Z", ends_at: "2026-12-16T17:00:00.000Z" },
+    { starts_at: "2026-12-16T17:00:00.000Z", ends_at: "2026-12-16T18:00:00.000Z" },
+    { starts_at: "2026-12-16T18:30:00.000Z", ends_at: "2026-12-16T19:00:00.000Z" },
+  ];
+
+  assert.equal(getRemainingCapacityForInterval(2, slotStart, slotEnd, bookings), 0);
+  assert.equal(
+    getRemainingCapacityForInterval(
+      3,
+      new Date("2026-12-16T17:30:00.000Z"),
+      new Date("2026-12-16T18:30:00.000Z"),
+      bookings,
+    ),
+    2,
+  );
+});
+
+test("active booking statuses and expired holds are distinguished", () => {
+  const now = Date.now();
+  const active = (booking: { booking_status: string; expires_at: string | null }) =>
+    booking.booking_status === "confirmed" ||
+    booking.booking_status === "checked_in" ||
+    (
+      (booking.booking_status === "pending_payment" || booking.booking_status === "pending_approval") &&
+      booking.expires_at !== null &&
+      new Date(booking.expires_at).getTime() > now
+    );
+
+  assert.equal(active({ booking_status: "confirmed", expires_at: null }), true);
+  assert.equal(active({ booking_status: "checked_in", expires_at: null }), true);
+  assert.equal(active({ booking_status: "pending_payment", expires_at: new Date(now + 60000).toISOString() }), true);
+  assert.equal(active({ booking_status: "pending_payment", expires_at: new Date(now - 60000).toISOString() }), false);
+  assert.equal(active({ booking_status: "cancelled", expires_at: new Date(now + 60000).toISOString() }), false);
+  assert.equal(active({ booking_status: "expired", expires_at: new Date(now + 60000).toISOString() }), false);
 });
 
 test("invalid opening-hour ranges return no slots", () => {

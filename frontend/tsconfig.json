@@ -3,7 +3,10 @@
     "allowJs": true,
     "esModuleInterop": true,
     "jsx": "react-jsx",
-    "lib": ["DOM", "ESNext"],
+    "lib": [
+      "DOM",
+      "ESNext"
+    ],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "noEmit": true,
@@ -21,5 +24,6 @@
     "partner/**/*.tsx",
     "shared/**/*.ts",
     "shared/**/*.tsx"
-  ]
+  ],
+  "extends": "expo/tsconfig.base"
 }

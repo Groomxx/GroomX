@@ -606,3 +606,191 @@ booking-schema migration.
 - The frontend currently targets the Render backend. An unauthenticated probe of
   `/customer/account/photo-url` returned 404 because this local backend change has not been
   deployed. No deployment was performed; the user handles deployment separately.
+
+## Local Android build and repository cleanup — 2026-12-16
+
+The repository root is `C:\Users\Arjun Kumar\Documents\Projects\GroomX\GroomX`. The parent
+`C:\Users\Arjun Kumar\Documents\Projects\GroomX` directory contains this repository and is not
+itself a Git repository.
+
+Build prerequisites checked:
+
+- Node.js `v26.4.0`
+- npm `12.0.2`
+- Microsoft OpenJDK `17.0.21.1`
+- Android SDK build tools/platforms 34, 36, and 37
+- Android NDK `27.1.12297006`
+- Android ADB `37.0.3`
+- Sufficient disk space
+- Expo native Android project generated locally because `frontend/android` was absent
+
+Local Gradle build attempts were blocked by Windows CMake path handling in
+`expo-updates`, where Ninja converted the repository path containing spaces and could not create
+the expected object directory. The block occurred in
+`:expo-updates:buildCMakeRelWithDebInfo[arm64-v8a]`; no APK or AAB was produced.
+
+Signing review:
+
+- App package: `com.groomx.app`
+- App version name: `1.0.3`
+- App version code: `7`
+- EAS production credentials confirm an existing keystore:
+  `Build Credentials zka-RW1xVJ (default)`
+- No local upload keystore or credentials download was available through the non-interactive
+  CLI session.
+- The only local keystore found under the native project is the generated Android debug
+  keystore. It was not used to produce Play Store release artifacts.
+- The external requested output directory
+  `C:\Users\Arjun Kumar\Documents\Projects\GroomX\App` was created, but no APK or AAB was copied
+  there because Gradle produced neither artifact.
+
+No application source, authentication, notification, booking, payment, profile-photo, backend,
+database-schema, or migration file was changed for the build attempt. Expo prebuild generated the
+native Android project and Expo updated only the native-run scripts in `frontend/package.json`;
+those script changes were reverted. No release build configuration or signing configuration was
+changed.
+
+Repository cleanup and audit:
+
+- Supabase migrations under `supabase/migrations/` remain untouched. No migration deletion or
+  database operation was performed.
+- Meaningful backend and frontend automated tests remain untouched.
+- Markdown status and handoff documents remain untouched unless ambiguity or obsolescence was
+  demonstrated.
+- The Supabase CLI `.temp` cache and Gradle/Expo native build caches are generated artifacts.
+- Frontend and backend dependencies, lock files, source, assets, environment examples,
+  deployment configuration, and native project configuration were retained.
+- Frontend lint and TypeScript validation passed before the native build attempts.
+
+GitHub safety:
+
+- No commit or push was performed.
+- No Render deployment, OTA update, Google Play upload, database write, or destructive database
+  operation was performed.
+
+### Local Android build follow-up — successful
+
+This section supersedes the earlier blocked-build result above.
+
+The Windows CMake/Ninja failure had two related path causes: Android autolinking generated
+absolute source paths from the long workspace path, and Ninja failed on the resulting nested
+object paths (`Filename longer than 260 characters`, followed by nested-directory creation
+failures). CMake's object-path limit also must not be set below its 128-character minimum.
+
+The local build succeeded by using a temporary `G:` SUBST alias for the existing repository,
+Node's `--preserve-symlinks` option so Gradle and codegen used one consistent short path, and
+regenerating only the stale `frontend/android/build/generated/autolinking` metadata. Dependencies
+were temporarily linked from a short path during compilation and restored afterward. No duplicate
+repository was created. The generated app CMake configuration uses a 240-character object-path
+limit.
+
+Release signing was configured in the ignored, generated `frontend/android/app/build.gradle` to
+read the existing `frontend/credentials.json` EAS keystore configuration. The existing
+`credentials/android/keystore.jks` was used; no key was generated or replaced. Both credential
+files remain Git-ignored. Credential passwords were not printed or present in the Gradle log.
+
+Version code was kept at `7` in both Expo config and Android Gradle. The screenshots supplied by
+the user show EAS production build `1.0.3 (6)` and Play Closed Testing release code `6`; the user
+confirmed no other Play track has a higher code. Play Console was not independently queried.
+
+Gradle completed successfully with `app:assembleRelease app:bundleRelease`. The signed outputs
+were copied to the user-requested directory:
+
+- `C:\Users\Arjun Kumar\Documents\Projects\GroomX\App\GroomX-release.apk`
+  - 74,363,431 bytes
+  - Package `com.groomx.app`, version `1.0.3`, versionCode `7`
+  - APK signature verified with apksigner
+  - SHA-256 file digest:
+    `6B1165EF27EEA83BD89FFC11DDF664C3792D975A525EAB0CE31F892BB005DEFF`
+- `C:\Users\Arjun Kumar\Documents\Projects\GroomX\App\GroomX-release.aab`
+  - 41,084,020 bytes
+  - Bundle manifest verified with bundletool: package `com.groomx.app`, version `1.0.3`,
+    versionCode `7`
+  - AAB JAR signature verified
+  - SHA-256 file digest:
+    `655F86FB6A442E7F873AFA1810A1A4CE055904453E7FD4BCD0443333DB1CE465`
+
+Both artifact signing fingerprints match:
+`566496641443069DCD0A1150663AB44AA6632E671F871E6BF6AF8677475385E6`.
+The production frontend API URL is the Render endpoint, not localhost.
+
+No application source, package manifest, version, backend, database schema, or migration was
+changed for these builds. No EAS cloud build, commit, push, deployment, Play Console upload, or
+database operation was performed. The temporary dependency relocation and drive alias were
+removed; `frontend/node_modules` is restored. The generated Android project remains Git-ignored.
+
+## Repository cleanup and Render readiness — 2026-12-17
+
+The Git repository root is `C:\Users\Arjun Kumar\Documents\Projects\GroomX\GroomX`; the parent
+`C:\Users\Arjun Kumar\Documents\Projects\GroomX` is a container with sibling `App` and `Remains`
+folders. Verified cleanup items were moved, not deleted, to
+`C:\Users\Arjun Kumar\Documents\Projects\GroomX\Remains\GroomX`, retaining their repository
+relative paths:
+
+- `frontend/dist` (generated Expo web export).
+- `frontend/android/build`, `frontend/android/app/build`, `frontend/android/.gradle`,
+  `frontend/android/.kotlin`, and `frontend/android/app/.cxx` (generated Gradle/CMake outputs,
+  caches, and intermediates). Small caches recreated by validation were also archived under
+  their respective archive folders in `validation-regenerated`.
+- `.eas/GroomX-v4.aab`, verified as the superseded `com.groomx.app` version `1.0.1`, code `4`.
+- `Assets/GroomX-feature-graphic (1).png`, an exact byte-for-byte duplicate of
+  `Assets/GroomX-feature-graphic.png`.
+- `PROJECT_STATUS.md`, an older overlapping status snapshot; preserved for review.
+
+The external `App` folder and its two release files were not moved or modified. The generated
+`frontend/android` project, Gradle wrapper/configuration, local credentials, `frontend/node_modules`,
+`backend/node_modules`, and `supabase/.temp` were retained. Active `.cursor` rules, the EAS
+production workflow, package lockfiles, application assets, and all source directories remain.
+Other assets were retained because their store/listing purpose could not be ruled out.
+
+### GitHub, credentials, and deployment
+
+Root `.gitignore` now excludes `credentials.json` at any depth and local `.jks`, `.keystore`,
+`.p12`, `.p8`, `.pem`, and `.key` files. Existing environment-file rules remain. The local
+`backend/.env`, `frontend/.env`, `frontend/.env.production`, `frontend/credentials.json`, and
+`frontend/credentials/android/keystore.jks` all remain present and are ignored by Git.
+
+A local agent-checkpoint commit (`e402bc8`) contains a historical `frontend/credentials.json`
+with populated keystore/key password fields. That commit is reachable only through a local
+`refs/agents/...` checkpoint ref, not the `arjun-dev` or `origin/arjun-dev` branch refs. No
+keystore file path was found in Git history. This does not establish whether the checkpoint was
+ever shared externally; no credential values were printed and no credentials were rotated.
+Treat the checkpoint as a local historical exposure and review sharing/retention accordingly.
+
+No `render.yaml`, `render.yml`, or Dockerfile is checked in, and the Render dashboard settings
+could not be verified from this repository. For the backend Render service, use root directory
+`backend`, build command `npm ci`, and start command `npm start`; configure the required
+`SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and
+`RAZORPAY_WEBHOOK_SECRET` as Render environment variables (`PORT` is supplied by Render).
+`backend/package.json` now loads `.env` only when present and declares Node `>=22.9.0`, preserving
+local development while allowing dashboard-provided environment variables without a committed
+`.env` file. `SUPABASE_DB_PASSWORD` remains in the sample but is not read by the backend
+application at runtime.
+
+### Supabase and documentation audit
+
+All 13 files under `supabase/migrations/` remain unchanged. They cover booking/payment history,
+privilege and trigger hardening, Google Auth identity linking, partner/shop identity and photo
+policies, customer avatars, notifications and Realtime publication, and booking idempotency and
+reservation RPCs. No production database operation was performed. `supabase/config.toml` is not
+present; the local `.temp` CLI state was retained.
+
+Kept the current `GROOMX_DEVELOPMENT_STATUS.md`, the database/Razorpay audit report,
+`HANDOFF_PARTNER_FLOW.md`, `frontend/README.md`, and both customer/partner `AGENTS.md` files.
+The `.cursor` rules are active project guidance, not obsolete Copilot notes.
+
+### Validation
+
+- Frontend `npm run lint` and `npx tsc --noEmit`: passed.
+- Backend `npm test`: 18 passed; `npx tsc --noEmit` passed. The existing Node module-type
+  performance warning was non-fatal.
+- Expo config: `com.groomx.app`, version `1.0.3`, version code `7`.
+- Android `:app:signingReport`: passed with the installed Android SDK; release signing resolves
+  to the retained keystore and the previously recorded production certificate fingerprint.
+- `git diff --check`: passed.
+- `App\GroomX-release.apk` and `App\GroomX-release.aab` remain present with their previously
+  verified package/version/signatures and unchanged SHA-256 digests:
+  APK `6B1165EF27EEA83BD89FFC11DDF664C3792D975A525EAB0CE31F892BB005DEFF`;
+  AAB `655F86FB6A442E7F873AFA1810A1A4CE055904453E7FD4BCD0443333DB1CE465`.
+
+No commit, push, Render deployment, Play Console upload, or database write was performed.

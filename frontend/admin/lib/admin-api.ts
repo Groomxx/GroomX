@@ -70,6 +70,29 @@ export type AdminBusiness = {
   ownerPhone: string;
 };
 
+export type AdminSearchResult = {
+  customers: {
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    createdAt: string;
+  }[];
+  partners: (AdminAccount & { isVerified: boolean })[];
+  businesses: {
+    id: string;
+    name: string;
+    phone: string;
+    address: string;
+    city: string;
+    state: string;
+    status: "pending" | "verified" | "rejected";
+    createdAt: string;
+    ownerName: string;
+    ownerEmail: string;
+  }[];
+};
+
 export type AdminDirectoryPage<T> = {
   items: T[];
   total: number;
@@ -174,6 +197,16 @@ export function getAdminBusinesses(
   return request<AdminDirectoryPage<AdminBusiness>>(`/admin/businesses?page=${page}`, token);
 }
 
+export function searchAdminRecords(
+  token: string,
+  query: string,
+): Promise<AdminSearchResult> {
+  return request<AdminSearchResult>(
+    `/admin/search?q=${encodeURIComponent(query.trim())}`,
+    token,
+  );
+}
+
 export function approveShopApplication(token: string, shopId: string): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(
     `/admin/shops/${encodeURIComponent(shopId)}/approve`,
@@ -186,6 +219,15 @@ export function approveShopApplication(token: string, shopId: string): Promise<{
 export function approvePartnerAccount(token: string, partnerId: string): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(
     `/admin/partners/${encodeURIComponent(partnerId)}/approve`,
+    token,
+    undefined,
+    "POST",
+  );
+}
+
+export function rejectShopApplication(token: string, shopId: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(
+    `/admin/shops/${encodeURIComponent(shopId)}/reject`,
     token,
     undefined,
     "POST",

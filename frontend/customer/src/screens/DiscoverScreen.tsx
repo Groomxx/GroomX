@@ -322,7 +322,7 @@ export function DiscoverScreen({
                     accessibilityLabel="Customer profile photo"
                     onError={() => setFailedAvatarUrl(customerPhotoUrl)}
                     resizeMode="cover"
-                    source={{ uri: customerPhotoUrl }}
+                    source={{ uri: customerPhotoUrl, cache: "force-cache" }}
                     style={styles.avatarImage}
                   />
                 ) : (

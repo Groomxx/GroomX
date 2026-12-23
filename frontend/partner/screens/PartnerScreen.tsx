@@ -17,6 +17,7 @@ import type { ImagePickerAsset } from "expo-image-picker";
 import { getUserFacingError } from "../../shared/api";
 import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
 import { getSupabaseClient } from "../../shared/supabase";
+import { PasswordInput } from "../../shared/PasswordInput";
 import {
   deactivateGroomXPushToken,
 } from "../../shared/notifications";
@@ -1037,7 +1038,13 @@ export default function PartnerHomeScreen({
               style={inputStyle}
             />
             {!googleRegistration ? (
-              <TextInput value={password} onChangeText={setPassword} placeholder="Password" secureTextEntry style={inputStyle} />
+              <PasswordInput
+                value={password}
+                onChangeText={setPassword}
+                placeholder="Password"
+                iconColor={colors.muted}
+                style={inputStyle}
+              />
             ) : null}
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <ActionButton

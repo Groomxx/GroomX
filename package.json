@@ -1,0 +1,14 @@
+{
+  "name": "groomx-development",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/dev.mjs both",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:emulator": "npm --prefix frontend run android:local",
+    "dev:lan": "npm --prefix frontend run android:lan",
+    "check:local": "node scripts/check-local.mjs",
+    "branding": "powershell -ExecutionPolicy Bypass -File scripts/generate-brand-assets.ps1",
+    "test": "npm --prefix backend test && npm --prefix frontend run lint && npm --prefix frontend exec tsc -- --noEmit && npm --prefix backend exec tsc -- --noEmit"
+  }
+}

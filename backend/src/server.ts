@@ -9,6 +9,9 @@ import {
   listAdminPartners,
   listPendingPartnerApplications,
   listPendingShopApplications,
+  globalAdminSearch,
+  normalizeAdminSearchQuery,
+  rejectShopApplication,
 } from "./admin.ts";
 import { getPartnerAnalytics, type AnalyticsPreset } from "./analytics.ts";
 import {
@@ -85,6 +88,7 @@ import { consumeRateLimit } from "./rateLimit.ts";
 
 const port = Number(process.env.PORT ?? 3000);
 const maxBodyBytes = 1024 * 1024;
+const startedAt = Date.now();
 
 class PayloadTooLargeError extends Error {}
 
@@ -1298,6 +1302,48 @@ async function handleAdminDashboard(req: IncomingMessage, res: ServerResponse): 
   }
 }
 
+async function handleAdminSearch(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  if (!adminSession(req, res)) return;
+  if (req.method !== "GET") {
+    send(res, 405, { error: "Use GET to search." }, { allow: "GET, OPTIONS" });
+    return;
+  }
+  const query = normalizeAdminSearchQuery(url.searchParams.get("q"));
+  if (!query) {
+    send(res, 400, { error: "Enter at least one search character." });
+    return;
+  }
+  try {
+    send(res, 200, await globalAdminSearch(query));
+  } catch (error) {
+    console.error("Admin global search failed:", error);
+    send(res, 500, { error: "Could not complete the admin search." });
+  }
+}
+
+async function handleAdminShopReject(
+  req: IncomingMessage,
+  res: ServerResponse,
+  shopId: string,
+): Promise<void> {
+  if (!adminSession(req, res)) return;
+  if (req.method !== "POST") {
+    send(res, 405, { error: "Use POST to reject a shop application." }, { allow: "POST, OPTIONS" });
+    return;
+  }
+  try {
+    const rejected = await rejectShopApplication(shopId);
+    if (!rejected) {
+      send(res, 409, { error: "This application is no longer pending." });
+      return;
+    }
+    send(res, 200, { ok: true });
+  } catch (error) {
+    console.error("Shop application rejection failed:", error);
+    send(res, 500, { error: "Could not reject this shop application." });
+  }
+}
+
 async function handleAdminDirectory(
   req: IncomingMessage,
   res: ServerResponse,
@@ -1350,7 +1396,11 @@ const server = createServer((req, res) => {
     return;
   }
   if (path === "/" && req.method === "GET") {
-    send(res, 200, { ok: true, message: "GroomX backend is running." });
+    send(res, 200, {
+      ok: true,
+      message: "GroomX backend is running.",
+      uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+    });
     return;
   }
   if (path === "/shops" && req.method === "GET") {
@@ -1483,6 +1533,10 @@ const server = createServer((req, res) => {
     void handleAdminDashboard(req, res);
     return;
   }
+  if (path === "/admin/search") {
+    void handleAdminSearch(req, res, url);
+    return;
+  }
   const adminDirectoryMatch = path.match(/^\/admin\/(customers|partners|businesses)$/);
   if (adminDirectoryMatch) {
     void handleAdminDirectory(
@@ -1509,6 +1563,11 @@ const server = createServer((req, res) => {
   const adminApprovalMatch = path.match(/^\/admin\/shops\/([0-9a-f-]+)\/approve$/i);
   if (adminApprovalMatch) {
     void handleAdminShops(req, res, adminApprovalMatch[1]);
+    return;
+  }
+  const adminRejectMatch = path.match(/^\/admin\/shops\/([0-9a-f-]+)\/reject$/i);
+  if (adminRejectMatch) {
+    void handleAdminShopReject(req, res, adminRejectMatch[1]);
     return;
   }
   if (path === "/partner/shops") {

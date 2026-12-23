@@ -68,6 +68,7 @@ KNOWN ISSUES:
 - Android native build verification exists historically, but no current build should be assumed.
 
 PENDING WORK:
+- Complete manual verification for Phases 5-8.
 - Complete authenticated Android verification of Phase 2.
 - Phase 3: Booking availability and chair capacity.
 - Phase 4: Push notifications.

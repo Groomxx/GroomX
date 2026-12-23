@@ -14,6 +14,18 @@ The local environment uses the existing production Supabase project until a sepa
 
 ## Start terminals
 
+Combined local development from the repository root:
+
+```powershell
+npm run dev
+npm run dev:backend
+npm run dev:frontend
+npm run dev:emulator
+npm run dev:lan
+npm run check:local
+npm run branding
+```
+
 Terminal 1, backend with automatic restart:
 
 ```powershell

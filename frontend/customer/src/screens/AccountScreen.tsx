@@ -22,6 +22,7 @@ import {
   type SignedInCustomer,
 } from "../data/account";
 import {
+  clearCustomerProfilePhotoCache,
   getCustomerProfilePhotoUrl,
   pickCustomerProfilePhoto,
   removeCustomerProfilePhoto,
@@ -308,6 +309,7 @@ export function AccountScreen({
       }
 
       setAccountProfile(updated);
+      clearCustomerProfilePhotoCache(customerToken);
       onProfilePhotoPathChange(updated.photoPath);
       setProfilePhotoUrl(selectedPhoto.uri);
       setSelectedPhoto(null);
@@ -493,7 +495,7 @@ export function AccountScreen({
                 {selectedPhoto || profilePhotoUrl ? (
                   <Image
                     accessibilityLabel="Customer profile photo preview"
-                    source={{ uri: selectedPhoto?.uri ?? profilePhotoUrl }}
+                    source={{ uri: selectedPhoto?.uri ?? profilePhotoUrl, cache: "force-cache" }}
                     style={styles.avatarImage}
                   />
                 ) : (

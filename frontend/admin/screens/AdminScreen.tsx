@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -8,7 +8,9 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
+  type ScrollViewInstance,
   useWindowDimensions,
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -25,11 +27,14 @@ import {
   getAdminPartners,
   getPendingPartnerApplications,
   getPendingShopApplications,
+  rejectShopApplication,
+  searchAdminRecords,
   type AdminAccount,
   type AdminBusiness,
   type AdminDashboardSummary,
   type AdminDirectoryPage,
   type AdminShopApplication,
+  type AdminSearchResult,
 } from "../lib/admin-api";
 import { useTheme } from "../../customer/src/ui/theme";
 
@@ -53,6 +58,7 @@ const sections: { id: AdminSection; label: string; icon: "view-dashboard-outline
 export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps) {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
+  const tabScrollRef = useRef<ScrollViewInstance>(null);
   const [token, setToken] = useState("");
   const [section, setSection] = useState<AdminSection>("overview");
   const [summary, setSummary] = useState<AdminDashboardSummary | null>(null);
@@ -66,6 +72,12 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
   const [updatingPartnerId, setUpdatingPartnerId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [globalQuery, setGlobalQuery] = useState("");
+  const [globalResults, setGlobalResults] = useState<AdminSearchResult | null>(null);
+  const [globalSearching, setGlobalSearching] = useState(false);
+  const [globalSearchError, setGlobalSearchError] = useState("");
+  const [rejectingShopId, setRejectingShopId] = useState("");
+  const [confirmRejectShopId, setConfirmRejectShopId] = useState("");
 
   async function loadDashboard(accessToken: string) {
     const [nextSummary, applications] = await Promise.all([
@@ -143,6 +155,34 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
     };
   }, []);
 
+  useEffect(() => {
+    if (!token) return;
+    const query = globalQuery.trim();
+    if (!query) {
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      void searchAdminRecords(token, query)
+        .then((result) => {
+          if (active) setGlobalResults(result);
+        })
+        .catch((reason) => {
+          if (active) {
+            setGlobalResults(null);
+            setGlobalSearchError(reason instanceof Error ? reason.message : "Could not complete the search.");
+          }
+        })
+        .finally(() => {
+          if (active) setGlobalSearching(false);
+        });
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [globalQuery, token]);
+
   async function refresh() {
     if (!token) return;
     setError("");
@@ -169,6 +209,13 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
     setDirectory(null);
     setError("");
     setNotice("");
+    const tabIndex = sections.findIndex((item) => item.id === nextSection);
+    if (tabIndex >= 0) {
+      tabScrollRef.current?.scrollTo({
+        x: Math.max(0, tabIndex * 126 - Math.floor(width / 3)),
+        animated: true,
+      });
+    }
     if (nextSection === "customers" || nextSection === "partners" || nextSection === "businesses") {
       void loadDirectory(token, nextSection, 1);
     } else if (nextSection === "applications") {
@@ -196,6 +243,47 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
       setError(reason instanceof Error ? reason.message : "Could not approve this shop.");
     } finally {
       setUpdatingShopId("");
+    }
+  }
+
+  async function approveSearchShop(shopId: string, shopName: string) {
+    setError("");
+    setNotice("");
+    setUpdatingShopId(shopId);
+    try {
+      await approveShopApplication(token, shopId);
+      setGlobalResults((current) => current
+        ? { ...current, businesses: current.businesses.map((shop) =>
+            shop.id === shopId ? { ...shop, status: "verified" as const } : shop,
+          ) }
+        : current);
+      setShops((current) => current.filter((shop) => shop.id !== shopId));
+      setNotice(`${shopName} is approved and visible to customers.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not approve this shop.");
+    } finally {
+      setUpdatingShopId("");
+    }
+  }
+
+  async function rejectSearchShop(shopId: string, shopName: string) {
+    setError("");
+    setNotice("");
+    setRejectingShopId(shopId);
+    try {
+      await rejectShopApplication(token, shopId);
+      setGlobalResults((current) => current
+        ? { ...current, businesses: current.businesses.map((shop) =>
+            shop.id === shopId ? { ...shop, status: "rejected" as const } : shop,
+          ) }
+        : current);
+      setShops((current) => current.filter((shop) => shop.id !== shopId));
+      setConfirmRejectShopId("");
+      setNotice(`${shopName} was rejected.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not reject this shop.");
+    } finally {
+      setRejectingShopId("");
     }
   }
 
@@ -259,14 +347,14 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
             <ActivityIndicator color={colors.accent} />
           ) : token ? (
             <>
-              <View style={styles.headingRow}>
+              <View style={[styles.headingRow, width < 480 && styles.headingRowCompact]}>
                 <View style={styles.flex}>
                   <Text style={[styles.title, { color: colors.text }]}>{sectionTitle[section]}</Text>
                   <Text style={[styles.subtitle, { color: colors.muted }]}>
                     Approve shops and keep track of your GroomX community.
                   </Text>
                 </View>
-                <View style={styles.headerActions}>
+                <View style={[styles.headerActions, width < 480 && styles.headerActionsCompact]}>
                   <Pressable accessibilityRole="button" onPress={() => void refresh()} disabled={loading}>
                     <Text style={[styles.link, { color: colors.accent }]}>Refresh</Text>
                   </Pressable>
@@ -275,38 +363,243 @@ export default function AdminScreen({ onBack, onRequestLogin }: AdminScreenProps
                   </Pressable>
                 </View>
               </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.tabs}
-              >
-                {sections.map((item) => (
+              <View style={[styles.globalSearchBox, { backgroundColor: colors.card, borderColor: colors.line }]}>
+                <MaterialCommunityIcons name="magnify" size={20} color={colors.muted} />
+                <TextInput
+                  accessibilityLabel="Global admin search"
+                  autoCapitalize="none"
+                  onChangeText={(value) => {
+                    setGlobalQuery(value);
+                    if (!value.trim()) {
+                      setGlobalResults(null);
+                      setGlobalSearchError("");
+                      setGlobalSearching(false);
+                    } else {
+                      setGlobalSearching(true);
+                      setGlobalSearchError("");
+                    }
+                  }}
+                  placeholder="Search customers, partners, shops, email, phone..."
+                  placeholderTextColor={colors.muted}
+                  style={[styles.globalSearchInput, { color: colors.text }]}
+                  value={globalQuery}
+                />
+                {globalQuery ? (
                   <Pressable
-                    key={item.id}
                     accessibilityRole="button"
-                    onPress={() => openSection(item.id)}
-                    style={[
-                      styles.tab,
-                      { borderColor: colors.line, backgroundColor: colors.card },
-                      section === item.id && { borderColor: colors.accent, backgroundColor: colors.accent },
-                    ]}
+                    accessibilityLabel="Clear search"
+                    hitSlop={8}
+                    onPress={() => {
+                      setGlobalQuery("");
+                      setGlobalResults(null);
+                      setGlobalSearchError("");
+                      setGlobalSearching(false);
+                    }}
                   >
-                    <MaterialCommunityIcons
-                      name={item.icon}
-                      size={16}
-                      color={section === item.id ? colors.accentText : colors.muted}
-                    />
-                    <Text style={[
-                      styles.tabText,
-                      { color: colors.text },
-                      section === item.id && { color: colors.accentText },
-                    ]}>
-                      {item.label}
-                    </Text>
+                    <MaterialCommunityIcons name="close-circle-outline" size={20} color={colors.muted} />
                   </Pressable>
-                ))}
-              </ScrollView>
+                ) : null}
+              </View>
+              {globalQuery.trim() ? (
+                <View style={[styles.searchPanel, { backgroundColor: colors.card, borderColor: colors.line }]}>
+                  {globalSearching ? (
+                    <View style={styles.searchState}>
+                      <ActivityIndicator color={colors.accent} />
+                      <Text style={[styles.searchStateText, { color: colors.muted }]}>Searching...</Text>
+                    </View>
+                  ) : globalSearchError ? (
+                    <Text style={styles.error}>{globalSearchError}</Text>
+                  ) : globalResults &&
+                    globalResults.customers.length === 0 &&
+                    globalResults.partners.length === 0 &&
+                    globalResults.businesses.length === 0 ? (
+                    <View style={styles.searchState}>
+                      <MaterialCommunityIcons name="database-search-outline" size={24} color={colors.muted} />
+                      <Text style={[styles.searchStateText, { color: colors.muted }]}>No matching records found.</Text>
+                    </View>
+                  ) : globalResults ? (
+                    <ScrollView
+                      keyboardShouldPersistTaps="handled"
+                      nestedScrollEnabled
+                      showsVerticalScrollIndicator={false}
+                      style={styles.searchResults}
+                      contentContainerStyle={styles.searchResultsContent}
+                    >
+                      {globalResults.customers.length > 0 ? (
+                        <View style={styles.searchGroup}>
+                          <Text style={[styles.searchGroupTitle, { color: colors.text }]}>Customers</Text>
+                          {globalResults.customers.map((customer) => (
+                            <View key={`customer-${customer.id}`} style={[styles.searchCard, { borderColor: colors.line, backgroundColor: colors.surface }]}>
+                              <View style={styles.searchCardHeading}>
+                                <Text style={[styles.searchName, { color: colors.text }]}>{customer.name}</Text>
+                                <Text style={[styles.searchCategory, { color: colors.accent, backgroundColor: colors.card }]}>CUSTOMER</Text>
+                              </View>
+                              <Text style={[styles.searchDetail, { color: colors.muted }]}>{customer.email}</Text>
+                              <Text style={[styles.searchDetail, { color: colors.muted }]}>Phone: {customer.phone || "Not provided"}</Text>
+                              <Text style={[styles.searchDetail, { color: colors.muted }]}>Registered {new Date(customer.createdAt).toLocaleDateString()}</Text>
+                              <Pressable
+                                accessibilityRole="button"
+                                onPress={() => openSection("customers")}
+                                style={[styles.searchAction, { borderColor: colors.line }]}
+                              >
+                                <Text style={[styles.searchActionText, { color: colors.accent }]}>View in Customers</Text>
+                              </Pressable>
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+                      {globalResults.partners.length > 0 ? (
+                        <View style={styles.searchGroup}>
+                          <Text style={[styles.searchGroupTitle, { color: colors.text }]}>Partners</Text>
+                          {globalResults.partners.map((partner) => (
+                            <View key={`partner-${partner.id}`} style={[styles.searchCard, { borderColor: colors.line, backgroundColor: colors.surface }]}>
+                              <View style={styles.searchCardHeading}>
+                                <Text style={[styles.searchName, { color: colors.text }]}>{partner.name}</Text>
+                                <Text style={[styles.searchCategory, { color: partner.isVerified ? colors.accent : colors.muted, backgroundColor: colors.card }]}>
+                                  {partner.isVerified ? "VERIFIED PARTNER" : "PENDING PARTNER"}
+                                </Text>
+                              </View>
+                              <Text style={[styles.searchDetail, { color: colors.muted }]}>{partner.email}</Text>
+                              <Text style={[styles.searchDetail, { color: colors.muted }]}>Phone: {partner.phone || "Not provided"}</Text>
+                              <Text style={[styles.searchDetail, { color: colors.muted }]}>Registered {new Date(partner.createdAt).toLocaleDateString()}</Text>
+                              {!partner.isVerified ? (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  disabled={updatingPartnerId === partner.id}
+                                  onPress={() => void approvePartner(partner)}
+                                  style={[styles.searchAction, { borderColor: colors.accent }]}
+                                >
+                                  <Text style={[styles.searchActionText, { color: colors.accent }]}>
+                                    {updatingPartnerId === partner.id ? "Approving..." : "Approve Partner"}
+                                  </Text>
+                                </Pressable>
+                              ) : (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  onPress={() => openSection("partners")}
+                                  style={[styles.searchAction, { borderColor: colors.line }]}
+                                >
+                                  <Text style={[styles.searchActionText, { color: colors.accent }]}>View in Partners</Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+                      {globalResults.businesses.length > 0 ? (
+                        <View style={styles.searchGroup}>
+                          <Text style={[styles.searchGroupTitle, { color: colors.text }]}>Businesses</Text>
+                          {globalResults.businesses.map((shop) => (
+                            <View key={`business-${shop.id}`} style={[styles.searchCard, { borderColor: colors.line, backgroundColor: colors.surface }]}>
+                              <View style={styles.searchCardHeading}>
+                                <Text style={[styles.searchName, { color: colors.text }]}>{shop.name}</Text>
+                                <Text style={[
+                                  styles.searchCategory,
+                                  {
+                                    color: shop.status === "verified" ? colors.accent : shop.status === "pending" ? "#8A6517" : colors.muted,
+                                    backgroundColor: colors.card,
+                                  },
+                                ]}>
+                                  {shop.status.toUpperCase()}
+                                </Text>
+                              </View>
+                              <Text style={[styles.searchDetail, { color: colors.muted }]}>Phone: {shop.phone || "Not provided"}</Text>
+                              <Text style={[styles.searchDetail, { color: colors.muted }]}>{shop.address || [shop.city, shop.state].filter(Boolean).join(", ")}</Text>
+                              <Text style={[styles.searchDetail, { color: colors.muted }]}>Owner: {shop.ownerName}{shop.ownerEmail ? ` · ${shop.ownerEmail}` : ""}</Text>
+                              <Text style={[styles.searchDetail, { color: colors.muted }]}>Registered {new Date(shop.createdAt).toLocaleDateString()}</Text>
+                              {shop.status === "pending" ? (
+                                confirmRejectShopId === shop.id ? (
+                                  <View style={styles.searchActionRow}>
+                                    <Pressable
+                                      accessibilityRole="button"
+                                      disabled={rejectingShopId === shop.id}
+                                      onPress={() => void rejectSearchShop(shop.id, shop.name)}
+                                      style={[styles.searchAction, { borderColor: "#B42318" }]}
+                                    >
+                                      <Text style={[styles.searchActionText, { color: "#B42318" }]}>Confirm reject</Text>
+                                    </Pressable>
+                                    <Pressable
+                                      accessibilityRole="button"
+                                      onPress={() => setConfirmRejectShopId("")}
+                                      style={[styles.searchAction, { borderColor: colors.line }]}
+                                    >
+                                      <Text style={[styles.searchActionText, { color: colors.text }]}>Cancel</Text>
+                                    </Pressable>
+                                  </View>
+                                ) : (
+                                  <View style={styles.searchActionRow}>
+                                    <Pressable
+                                      accessibilityRole="button"
+                                      disabled={updatingShopId === shop.id}
+                                      onPress={() => void approveSearchShop(shop.id, shop.name)}
+                                      style={[styles.searchAction, { borderColor: colors.accent }]}
+                                    >
+                                      <Text style={[styles.searchActionText, { color: colors.accent }]}>
+                                        {updatingShopId === shop.id ? "Approving..." : "Approve"}
+                                      </Text>
+                                    </Pressable>
+                                    <Pressable
+                                      accessibilityRole="button"
+                                      onPress={() => setConfirmRejectShopId(shop.id)}
+                                      style={[styles.searchAction, { borderColor: "#B42318" }]}
+                                    >
+                                      <Text style={[styles.searchActionText, { color: "#B42318" }]}>Reject</Text>
+                                    </Pressable>
+                                  </View>
+                                )
+                              ) : (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  onPress={() => openSection("businesses")}
+                                  style={[styles.searchAction, { borderColor: colors.line }]}
+                                >
+                                  <Text style={[styles.searchActionText, { color: colors.accent }]}>View in Businesses</Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+                    </ScrollView>
+                  ) : null}
+                </View>
+              ) : null}
+              <View style={styles.tabsWrapper}>
+                <ScrollView
+                  ref={tabScrollRef}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.tabs}
+                  style={styles.tabsViewport}
+                  nestedScrollEnabled
+                >
+                  {sections.map((item) => (
+                    <Pressable
+                      key={item.id}
+                      accessibilityRole="button"
+                      onPress={() => openSection(item.id)}
+                      style={[
+                        styles.tab,
+                        { borderColor: colors.line, backgroundColor: colors.card },
+                        section === item.id && { borderColor: colors.accent, backgroundColor: colors.accent },
+                      ]}
+                    >
+                      <MaterialCommunityIcons
+                        name={item.icon}
+                        size={16}
+                        color={section === item.id ? colors.accentText : colors.muted}
+                      />
+                      <Text style={[
+                        styles.tabText,
+                        { color: colors.text },
+                        section === item.id && { color: colors.accentText },
+                      ]} numberOfLines={1}>
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
 
               {error ? <Text style={styles.error}>{error}</Text> : null}
               {notice ? <Text style={[styles.notice, { color: colors.accent }]}>{notice}</Text> : null}
@@ -620,20 +913,135 @@ const styles = StyleSheet.create({
     gap: 12,
     marginTop: 12,
   },
-  headerActions: { alignItems: "flex-end", gap: 12 },
+  headingRowCompact: {
+    alignItems: "flex-start",
+    flexDirection: "column",
+  },
+  headerActions: { alignItems: "flex-end", flexDirection: "row", gap: 12 },
+  headerActionsCompact: { alignItems: "center", alignSelf: "stretch", justifyContent: "flex-start" },
   flex: { flex: 1 },
   title: { fontSize: 24, fontWeight: "800" },
   subtitle: { fontSize: 14, lineHeight: 20, marginTop: 5 },
   link: { fontSize: 14, fontWeight: "700" },
-  tabs: { flexDirection: "row", gap: 8, paddingVertical: 14 },
+  globalSearchBox: {
+    alignItems: "center",
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    minHeight: 48,
+    paddingHorizontal: 12,
+  },
+  globalSearchInput: {
+    flex: 1,
+    fontSize: 14,
+    minHeight: 46,
+  },
+  searchPanel: {
+    borderRadius: 14,
+    borderWidth: 1,
+    marginTop: 10,
+    maxHeight: 330,
+    overflow: "hidden",
+  },
+  searchResults: {
+    maxHeight: 330,
+  },
+  searchResultsContent: {
+    gap: 14,
+    padding: 12,
+  },
+  searchState: {
+    alignItems: "center",
+    gap: 8,
+    justifyContent: "center",
+    minHeight: 110,
+  },
+  searchStateText: {
+    fontSize: 13,
+  },
+  searchGroup: {
+    gap: 8,
+  },
+  searchGroupTitle: {
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  searchCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 3,
+    padding: 12,
+  },
+  searchCardHeading: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+  },
+  searchName: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  searchCategory: {
+    borderRadius: 999,
+    fontSize: 9,
+    fontWeight: "800",
+    overflow: "hidden",
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+  },
+  searchDetail: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  searchActionRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  searchAction: {
+    alignSelf: "flex-start",
+    borderRadius: 999,
+    borderWidth: 1,
+    marginTop: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  searchActionText: {
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  tabsWrapper: {
+    height: 62,
+    marginBottom: 8,
+    overflow: "visible",
+    position: "relative",
+    zIndex: 20,
+  },
+  tabsViewport: {
+    flexGrow: 0,
+    height: 62,
+    overflow: "visible",
+  },
+  tabs: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    height: 62,
+    paddingVertical: 9,
+  },
   tab: {
     alignItems: "center",
     borderWidth: 1,
     borderRadius: 999,
     flexDirection: "row",
     gap: 6,
+    height: 44,
+    justifyContent: "center",
+    minWidth: 118,
+    flexShrink: 0,
     paddingHorizontal: 12,
-    paddingVertical: 9,
   },
   tabText: { fontSize: 13, fontWeight: "700" },
   login: { gap: 12, marginTop: 28 },

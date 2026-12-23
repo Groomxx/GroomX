@@ -2,6 +2,39 @@
 
 ## 2026-12-23
 
+### Phases 5-8 combined implementation
+
+- Confirmed the landing-page notification centre uses existing Supabase notification APIs.
+- Added signed profile-photo URL caching and cache invalidation.
+- Added force-cache hints for profile images.
+- Improved narrow-screen admin heading/header wrapping.
+- Added a shared password visibility component to customer, partner, and recovery password fields.
+
+### Admin navigation tab sizing fix
+
+- Fixed horizontal tab stretch/overlap behavior.
+- Stabilized tab height and minimum width.
+- Added selected-tab scroll positioning.
+
+### Admin directory tab overlap fix
+
+- Added a dedicated navigation wrapper with fixed height and stacking isolation.
+- Added bottom spacing before directory content.
+- Preserved all five tab dimensions and horizontal scrolling.
+
+### Global Admin Search
+
+- Added secure cross-category admin search backend and UI.
+- Added grouped customer, partner, and business cards.
+- Reused partner/shop approvals and added reversible shop rejection.
+
+### Phases 10-11
+
+- Added root combined and health-check local development scripts.
+- Added backend uptime to the health endpoint.
+- Generated Expo Android branding assets from the supplied GroomX logo.
+- Updated icon, adaptive icon, splash, favicon, and notification icon configuration.
+
 ### Phase 4 — Reliable Push Notifications
 
 - Added mark-all-read and individual archive/delete APIs for customer and partner notifications.

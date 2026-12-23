@@ -25,6 +25,42 @@ changed. This continuation applied one reviewed Supabase migration to add the ex
 - Added polling while the popup is open and a cleaned-up Supabase notification Realtime subscription.
 - Unauthenticated customer and partner notification routes were verified as HTTP 401.
 
+## Phases 5-8 combined status — 2026-12-23
+
+- Phase 5 notification centre remains implemented through the single Discover-page popup.
+- Phase 6 profile-photo signed URL caching and cache invalidation were added.
+- Phase 7 admin narrow-screen header wrapping and horizontal tabs were preserved/improved.
+- Phase 8 shared password visibility controls were applied across customer and partner authentication/update fields.
+- Frontend lint, frontend TypeScript, backend tests, backend TypeScript, and diff checks passed.
+- Android and browser visual verification remains manual.
+
+## Global Admin Search — 2026-12-23
+
+- Added a debounced global search bar to the Admin Dashboard.
+- Added secure `GET /admin/search` backend search across customers, partners, and businesses.
+- Added grouped customer, partner, and business result cards.
+- Reused existing partner/shop approval operations.
+- Added reversible pending-shop rejection using existing `verification_status`.
+- No customer permanent-delete/deactivate action was added because no existing account-status field was identified.
+- Frontend lint, frontend/backend TypeScript, 24 backend tests, Expo web export, and unauthenticated route security passed.
+- Authenticated search accuracy and mobile/desktop UI remain manual verification items.
+
+## Phases 10-11 status — 2026-12-23
+
+### Phase 10
+
+- Added repository-root combined local development commands.
+- Added local backend/Metro health check tooling.
+- Added backend uptime to the health response.
+- Preserved existing booking-expiry processing behavior.
+
+### Phase 11
+
+- Generated GroomX icon, adaptive foreground/background/monochrome, splash, and favicon assets from the supplied logo.
+- Updated Expo app icon, splash, Android adaptive icon, and notification icon configuration.
+- Asset dimensions and Expo configuration passed source verification.
+- Native APK/AAB build and physical-device branding verification remain pending.
+
 ### Dashboard notification cleanup — 2026-12-23
 
 - Removed the customer dashboard notification bell, notification cards, mark-all control, and delete UI.
@@ -32,6 +68,23 @@ changed. This continuation applied one reviewed Supabase migration to add the ex
 - Removed the partner dashboard notification CTA, notification heading/list, and delete UI.
 - Removed dashboard-specific notification fetch and management imports/functions.
 - Preserved the Discover-page bell, popup, read/delete APIs, Realtime refresh, and partner notification tap routing.
+
+### Admin navigation UI fix — 2026-12-23
+
+- Identified and fixed stretched horizontal ScrollView tab layout.
+- Added fixed 62px navigation viewport, 44px tab height, and 118px minimum tab width.
+- Prevented tab text wrapping and active-state layout shifts.
+- Added selected-tab automatic horizontal scrolling.
+- Frontend lint and TypeScript passed.
+- Android/browser screenshot verification remains manual.
+
+### Admin directory-tab overlap fix — 2026-12-23
+
+- Added a dedicated fixed-height navigation wrapper for Customers, Partners, Businesses, and all admin tabs.
+- Added explicit bottom spacing and stacking isolation.
+- Prevented directory content from covering or clipping the capsule navigation.
+- Preserved active tab scrolling and existing tab dimensions/colors.
+- Frontend lint, TypeScript, diff check, and Expo web export passed.
 
 The notification source implementation is substantially complete locally:
 

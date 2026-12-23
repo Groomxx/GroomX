@@ -894,3 +894,28 @@ The `.cursor` rules are active project guidance, not obsolete Copilot notes.
   AAB `655F86FB6A442E7F873AFA1810A1A4CE055904453E7FD4BCD0443333DB1CE465`.
 
 No commit, push, Render deployment, Play Console upload, or database write was performed.
+
+## Location and native push audit — 2026-12-23
+
+- Audit-only work was completed for Location and Native Android Push workstreams.
+- Full audit: `docs/development/LOCATION_AND_PUSH_AUDIT.md`.
+- Branch: `arjun-dev`
+- Commit: `fd10382`
+- Partner shop records already have validated latitude and longitude columns.
+- Partner onboarding has foreground GPS and reverse geocoding but no interactive map, address
+  search, movable pin, or shop-location edit flow.
+- Customer location currently detects/reverse-geocodes a city for search text but does not save
+  coordinates or perform nearby discovery.
+- No customer location migration or nearby-distance query was found.
+- Expo Location is installed; no React Native map package or forward geocoding package is
+  installed.
+- Recommended location implementation: OSM/native map with a separately approved geocoding
+  provider, avoiding a paid Google Maps dependency initially.
+- Existing notification infrastructure includes durable rows, push-token storage, Expo ticket and
+  receipt handling, logout deactivation, Realtime, Android channel configuration, and tap routing.
+- No `google-services.json` exists.
+- Expo/EAS push credentials and native FCM configuration remain unverified.
+- EAS CLI authenticated an existing owner account, but project credential inspection requires
+  explicit account/project action and no native build or credential creation was performed.
+- No implementation, migration, credential, build, OTA, Render deployment, Git push, or
+  production database change was performed.

@@ -1,11 +1,11 @@
 # GroomX Known Issues
 
-## Confirmed by baseline
+## Confirmed by baseline or Phase 2
 
 - Notification deletion API/UI behavior is not part of the current identified notification implementation.
 - Production backend deployment state is not represented by checked-in infrastructure configuration.
 - Live Android push delivery and tap navigation remain unverified.
-- Partner schedule persistence needs manual app restart verification.
+- Partner schedule persistence implementation needs authenticated Android app restart verification.
 - Authenticated profile, shop edit, avatar, and partner-session flows need Android verification.
 - Password reset redirect allowlist and email template delivery remain manual configuration concerns.
 - Admin responsive layout and theme behavior require visual verification.

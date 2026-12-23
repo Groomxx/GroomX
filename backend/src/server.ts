@@ -66,6 +66,7 @@ import {
   parseCustomerProfilePhotoPath,
   parsePartnerShopProfileUpdate,
   parseProfileNameUpdate,
+  isPartnerShopProfileUpdateBody,
   type PartnerShopProfileUpdate,
   type ProfileNameUpdate,
 } from "./profileInputs.ts";
@@ -162,13 +163,6 @@ function isProfileNameUpdateBody(value: unknown): value is ProfileNameUpdate {
     typeof value.firstName === "string" &&
     typeof value.secondName === "string" &&
     typeof value.lastName === "string";
-}
-
-function isPartnerShopProfileUpdateBody(value: unknown): value is PartnerShopProfileUpdate {
-  const fields = ["name", "description", "address", "area", "city", "state", "postalCode"];
-  return isRecord(value) &&
-    Object.keys(value).every((field) => fields.includes(field)) &&
-    fields.every((field) => typeof value[field] === "string");
 }
 
 function isCustomerProfilePhotoBody(value: unknown): value is { photoPath: string } {
@@ -1503,7 +1497,10 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, "0.0.0.0", () => {
-  console.log(`GroomX backend listening on port ${port}.`);
+  console.log(`GroomX backend listening on http://localhost:${port}`);
+  console.log(`Environment: ${process.env.NODE_ENV ?? "development"}`);
+  console.log(`LAN access: http://<laptop-LAN-IP>:${port}`);
+  console.log(`Health check: http://localhost:${port}/`);
 });
 
 void processExpiredBookingApprovals().catch((error: unknown) => {

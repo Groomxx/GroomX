@@ -155,4 +155,6 @@ The app uses native notification, image-picker, location, and Expo Updates confi
 
 The repository has substantial implemented functionality, but implementation status is not the same as manual verification. Phase 1 found no pending migration, clean Git state, passing frontend/backend automated checks, and several verification blockers that require Android or authenticated testing.
 
-Phase 2 onward must proceed only one phase at a time and only after owner approval.
+Phase 1 was completed. The Phase 2 source fix adds `phone` and `openingHours` to the shared partner shop PATCH validation, canonicalizes weekday drafts, normalizes closed-day times to null, and re-fetches saved shop data after PATCH success. The browser-proven live Render 400 remains unverified against a deployed fix, and Phase 2 remains blocked until authenticated PATCH and app-restart persistence verification pass.
+
+Phase 3 onward must proceed only one phase at a time and only after owner approval.

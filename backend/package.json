@@ -7,6 +7,8 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env --experimental-strip-types src/server.ts",
+    "dev": "node --watch --env-file-if-exists=.env --experimental-strip-types src/server.ts",
+    "dev:network": "node --watch --env-file-if-exists=.env --experimental-strip-types src/server.ts",
     "connect": "node --env-file=.env --experimental-strip-types src/connect.ts",
     "test": "node --experimental-strip-types --test src/security.test.ts src/bookingTiming.test.ts src/bookingPricing.test.ts src/profileInputs.test.ts"
   },

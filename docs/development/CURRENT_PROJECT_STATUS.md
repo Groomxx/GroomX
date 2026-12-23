@@ -1,15 +1,18 @@
 PROJECT: GroomX
 
 CURRENT PHASE:
-PHASE 01: Complete Project Audit and Baseline
+PHASE 02: Fix Partner Shop Schedule Persistence
 
 PHASE STATUS:
-Completed — documentation audit and baseline verification
+Local source fix implemented and automated checks passed; blocked on live Render deployment and authenticated persistence verification
 
 LAST COMPLETED PHASE:
 PHASE 01: Complete Project Audit and Baseline
 
 COMPLETED WORK:
+- Configured local backend watch mode on port 3000.
+- Configured Expo local emulator and physical-device API modes.
+- Added the local development startup scripts and documentation.
 - Inspected current branch and working tree.
 - Audited frontend, backend, migrations, routes, authentication, bookings, notifications, storage, and Expo configuration.
 - Confirmed 13 local migrations match 13 remote migrations.
@@ -18,19 +21,25 @@ COMPLETED WORK:
 - Ran backend tests and TypeScript checks.
 - Confirmed live Render root and `/partner/account` route behavior.
 - Created the Phase 1 documentation set.
+- Fixed the partner shop PATCH body guard to accept phone and opening-hours data.
+- Added canonical weekday draft initialization and closed-day null-time normalization.
+- Added a backend regression test for Sunday closing and stale closed-day time values.
+- Replaced the generic outer allowlist mismatch with shared payload and field-specific schedule validation.
+- Added post-PATCH shop re-fetch handling so success requires the update response.
 
 FILES MODIFIED:
 - Added `docs/development/` master and reference documents.
-- No application source files modified.
+- Added `docs/development/phase-reports/PHASE_02_SHOP_SCHEDULE.md`.
+- Modified partner shop request validation, schedule normalization, and the partner edit UI.
 - No database files modified.
 
 DATABASE CHANGES:
-- None in Phase 1.
+- None in Phase 1 or Phase 2.
 
 TEST RESULTS:
 - Frontend lint: passed.
 - Frontend TypeScript: passed.
-- Backend tests: 18 passed.
+- Backend tests: 20 passed.
 - Backend TypeScript: passed.
 - Supabase migration list: local and remote migrations aligned.
 - Supabase dry run: remote database up to date.
@@ -50,7 +59,7 @@ KNOWN ISSUES:
 - Android native build verification exists historically, but no current build should be assumed.
 
 PENDING WORK:
-- Phase 2: Partner shop schedule persistence.
+- Complete authenticated Android verification of Phase 2.
 - Phase 3: Booking availability and chair capacity.
 - Phase 4: Push notifications.
 - Phase 5: In-app notification centre.
@@ -63,7 +72,7 @@ PENDING WORK:
 - Phase 12: Final regression.
 
 NEXT ACTION:
-- Begin Phase 2 only after explicit owner approval.
+- Verify Phase 2 with an authenticated partner on Android, then begin Phase 3 only after explicit owner approval.
 
 IMPORTANT WARNINGS:
 - Do not repeat completed or partially implemented work.
@@ -72,4 +81,4 @@ IMPORTANT WARNINGS:
 - Keep database changes additive and backward-compatible.
 
 LAST VERIFIED COMMIT:
-- `be16900` (`arjun-dev`, aligned with `origin/arjun-dev`)
+- Repository: `d80f14f` prior to Phase 2 uncommitted source/documentation changes (`arjun-dev`)

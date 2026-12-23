@@ -519,12 +519,15 @@ export default function PartnerHomeScreen({
       city: target.city,
       state: target.state,
       postalCode: target.postalCode,
-      openingHours: target.openingHours.map((hours) => ({
-        day: hours.day,
-        open: hours.open,
-        opensAt: hours.opensAt,
-        closesAt: hours.closesAt,
-      })),
+      openingHours: weekdays.map((day) => {
+        const hours = target.openingHours.find((item) => item.day === day);
+        return {
+          day,
+          open: hours?.open ?? false,
+          opensAt: hours?.open ? (hours.opensAt ?? "09:00") : null,
+          closesAt: hours?.open ? (hours.closesAt ?? "18:00") : null,
+        };
+      }),
     });
     setError("");
     setNotice("");
@@ -538,10 +541,21 @@ export default function PartnerHomeScreen({
     setSavingShopDetails(true);
     try {
       const result = await updatePartnerShopDetails(token, shopId, shopProfileDraft);
-      setShops((current) => current.map((item) => item.id === shopId ? result.shop : item));
+      let refreshedShop = result.shop;
+      let refreshFailed = false;
+      try {
+        const refreshed = await getMyShops(token);
+        refreshedShop = refreshed.shops.find((item) => item.id === shopId) ?? result.shop;
+        setShops(refreshed.shops);
+      } catch {
+        refreshFailed = true;
+        setShops((current) => current.map((item) => item.id === shopId ? refreshedShop : item));
+      }
       setEditingShopDetails(false);
       setShopProfileDraft(null);
-      setNotice("Shop details updated.");
+      setNotice(refreshFailed
+        ? "Shop details saved, but the refreshed shop data could not be loaded."
+        : "Shop details updated.");
     } catch (reason) {
       setError(getUserFacingError(reason, "Could not save your shop details. Please try again."));
     } finally {
@@ -1512,8 +1526,8 @@ export default function PartnerHomeScreen({
                                     ? {
                                         ...item,
                                         open: !item.open,
-                                        opensAt: item.opensAt ?? "09:00",
-                                        closesAt: item.closesAt ?? "18:00",
+                                        opensAt: item.open ? null : (item.opensAt ?? "09:00"),
+                                        closesAt: item.open ? null : (item.closesAt ?? "18:00"),
                                       }
                                     : item,
                                 );

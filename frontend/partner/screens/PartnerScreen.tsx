@@ -25,7 +25,6 @@ import { ShopApplicationForm } from "../components/ShopApplicationForm";
 import { PartnerAnalyticsPanel } from "../components/PartnerAnalytics";
 import { PasswordUpdateScreen } from "../../customer/src/screens/PasswordUpdateScreen";
 import { PARTNER_TERMS_VERSION } from "../lib/partner-terms";
-import { dummyReviewsForShop } from "../lib/dummy-reviews";
 import { useTheme, type AppColors } from "../../customer/src/ui/theme";
 import {
   beginGoogleSignIn,
@@ -37,6 +36,7 @@ import {
   getPartnerAccount,
   getPartnerBookings,
   getPartnerVisitHistory,
+  getPartnerShopReviews,
   markPartnerBookingPaid,
   signUpPartner,
   deleteIncompletePartnerShop,
@@ -244,6 +244,17 @@ export default function PartnerHomeScreen({
   const [editingShopDetails, setEditingShopDetails] = useState(false);
   const [savingShopDetails, setSavingShopDetails] = useState(false);
   const [shopProfileDraft, setShopProfileDraft] = useState<PartnerShopProfileUpdate | null>(null);
+  const [partnerShopReviews, setPartnerShopReviews] = useState<{
+    averageRating: number;
+    reviewCount: number;
+    reviews: {
+      id: string;
+      customerName: string;
+      rating: number;
+      reviewText: string;
+      createdAt: string;
+    }[];
+  } | null>(null);
 
   useEffect(() => {
     if (partnerName) onPartnerNameChange?.(partnerName);
@@ -806,8 +817,12 @@ export default function PartnerHomeScreen({
     setLoading(true);
     setError("");
     try {
-      const result = await getPartnerBookings(token, shopId);
+      const [result, reviewResult] = await Promise.all([
+        getPartnerBookings(token, shopId),
+        getPartnerShopReviews(token, shopId),
+      ]);
       setBookings(result.bookings);
+      setPartnerShopReviews(reviewResult);
       setBookingShopId(shopId);
       setSelectedShopId(shopId);
       setMode("shop_management");
@@ -1315,8 +1330,6 @@ export default function PartnerHomeScreen({
             if (!selectedShop) {
               return <Text style={styles.shopAddress}>This shop is not available for your account.</Text>;
             }
-            const reviews = dummyReviewsForShop(selectedShop.id, selectedShop.name);
-            const average = reviews.reduce((total, review) => total + review.rating, 0) / reviews.length;
             return (
               <ScrollView contentContainerStyle={styles.form}>
                 {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -1533,18 +1546,30 @@ export default function PartnerHomeScreen({
                   <ActionButton title="View bookings" onPress={() => void openBookings(selectedShop.id)} />
                 </View>
 
-                <View style={styles.dashboardNav}>
+                <View style={styles.shopCard}>
                   <Text style={styles.navLabel}>Customer Reviews</Text>
-                  <Text style={styles.shopAddress}>{average.toFixed(1)} stars · {reviews.length} illustrative reviews</Text>
-                  <Text style={styles.notice}>Dummy data only. Real customer review submission is not enabled.</Text>
+                  {partnerShopReviews ? (
+                    <>
+                      <Text style={styles.shopAddress}>
+                        {partnerShopReviews.averageRating.toFixed(1)} stars · {partnerShopReviews.reviewCount} reviews
+                      </Text>
+                      {partnerShopReviews.reviews.length === 0 ? (
+                        <Text style={styles.shopAddress}>No genuine customer reviews yet.</Text>
+                      ) : partnerShopReviews.reviews.map((review) => (
+                        <View key={review.id} style={styles.dashboardTile}>
+                          <Text style={styles.shopName}>{review.customerName} · {review.rating}/5</Text>
+                          {review.reviewText ? (
+                            <Text style={styles.shopAddress}>{review.reviewText}</Text>
+                          ) : null}
+                          <Text style={styles.shopAddress}>{new Date(review.createdAt).toLocaleDateString()}</Text>
+                        </View>
+                      ))}
+                    </>
+                  ) : (
+                    <Text style={styles.shopAddress}>Loading customer reviews...</Text>
+                  )}
                 </View>
-                {reviews.map((review) => (
-                  <View key={review.id} style={styles.shopCard}>
-                    <Text style={styles.shopName}>{review.customerName} · {review.rating}/5</Text>
-                    <Text style={styles.shopAddress}>{review.comment}</Text>
-                    <Text style={styles.shopAddress}>{review.date}</Text>
-                  </View>
-                ))}
+
                 <ActionButton title="Back to existing shops" onPress={() => setMode("shops")} />
               </ScrollView>
             );

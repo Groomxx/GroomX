@@ -85,6 +85,12 @@ import {
   deactivatePushToken,
 } from "./notifications.ts";
 import { consumeRateLimit } from "./rateLimit.ts";
+import {
+  deleteShopReview,
+  getShopReviews,
+  parseReviewInput,
+  upsertShopReview,
+} from "./reviews.ts";
 
 const port = Number(process.env.PORT ?? 3000);
 const maxBodyBytes = 1024 * 1024;
@@ -1379,6 +1385,67 @@ async function handleAdminDirectory(
   }
 }
 
+async function handleShopReviews(
+  req: IncomingMessage,
+  res: ServerResponse,
+  shopId: string,
+  url: URL,
+): Promise<void> {
+  if (req.method === "GET") {
+    let authUserId: string | undefined;
+    const authorization = req.headers.authorization ?? "";
+    const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    if (token) {
+      const { data } = await supabase.auth.getUser(token);
+      authUserId = data.user?.id;
+    }
+    try {
+      send(res, 200, await getShopReviews(shopId, authUserId));
+    } catch (error) {
+      send(res, 400, { error: error instanceof Error ? error.message : "Could not load shop reviews." });
+    }
+    return;
+  }
+  if (req.method !== "POST" && req.method !== "DELETE") {
+    send(res, 405, { error: "Use GET, POST or DELETE for shop reviews." }, { allow: "GET, POST, DELETE, OPTIONS" });
+    return;
+  }
+  const session = customerSession(req, res);
+  if (!session) return;
+  if (req.method === "DELETE") {
+    const reviewId = url.searchParams.get("reviewId");
+    if (!reviewId) {
+      send(res, 400, { error: "Choose a review to delete." });
+      return;
+    }
+    try {
+      await deleteShopReview(session.userId, reviewId);
+      send(res, 200, { ok: true });
+    } catch (error) {
+      send(res, 400, { error: error instanceof Error ? error.message : "Could not delete the review." });
+    }
+    return;
+  }
+  const body = await readBody(req, res, (value): value is Record<string, unknown> =>
+    isRecord(value),
+  );
+  if (!body) return;
+  const parsed = parseReviewInput(body);
+  if ("error" in parsed) {
+    send(res, 400, { error: parsed.error });
+    return;
+  }
+  if (parsed.shopId !== shopId) {
+    send(res, 400, { error: "The shop ID in the review does not match this request." });
+    return;
+  }
+  try {
+    send(res, 200, await upsertShopReview(session.userId, parsed));
+  } catch (error) {
+    send(res, 400, { error: error instanceof Error ? error.message : "Could not save the review." });
+  }
+}
+
 async function handlePublicShops(res: ServerResponse): Promise<void> {
   try {
     send(res, 200, { shops: await listVerifiedShops() });
@@ -1405,6 +1472,11 @@ const server = createServer((req, res) => {
   }
   if (path === "/shops" && req.method === "GET") {
     void handlePublicShops(res);
+    return;
+  }
+  const shopReviewMatch = path.match(/^\/shops\/([0-9a-f-]+)\/reviews$/i);
+  if (shopReviewMatch) {
+    void handleShopReviews(req, res, shopReviewMatch[1], url);
     return;
   }
   if (path === "/availability" && req.method === "GET") {

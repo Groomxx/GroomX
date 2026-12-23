@@ -1380,6 +1380,7 @@ function AppRoot() {
     screen = (
       <ShopScreen
         shop={selectedShop}
+        customerToken={signedIn ? customerToken : undefined}
         onBack={closeShop}
         audience={selectedAudience}
         selectedServices={selectedServices}

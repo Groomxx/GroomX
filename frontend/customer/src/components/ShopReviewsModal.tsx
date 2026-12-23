@@ -1,21 +1,33 @@
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import type { Shop } from "../data/shops";
+import type { CustomerShopReview } from "../data/reviews";
 import { RatingStars } from "./RatingStars";
 import { useTheme } from "../ui/theme";
 
 type ShopReviewsModalProps = {
   shop: Shop | null;
+  averageRating?: number;
+  reviewCount?: number;
+  reviews?: CustomerShopReview[];
   onClose: () => void;
 };
 
-export function ShopReviewsModal({ shop, onClose }: ShopReviewsModalProps) {
+export function ShopReviewsModal({
+  shop,
+  averageRating,
+  reviewCount,
+  reviews,
+  onClose,
+}: ShopReviewsModalProps) {
   const { colors } = useTheme();
   if (!shop) {
     return null;
   }
 
-  const sampleReviews = shop.isDemo ? shop.sampleReviews ?? [] : [];
+  const liveReviews = reviews ?? [];
+  const liveAverage = averageRating ?? shop.rating;
+  const liveCount = reviewCount ?? shop.reviews;
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
@@ -26,9 +38,9 @@ export function ShopReviewsModal({ shop, onClose }: ShopReviewsModalProps) {
             <View style={styles.titleBlock}>
               <Text style={[styles.title, { color: colors.text }]}>{shop.name} reviews</Text>
               <View style={styles.summary}>
-                <RatingStars rating={shop.rating} size={17} />
+                <RatingStars rating={liveAverage} size={17} />
                 <Text style={[styles.count, { color: colors.muted }]}>
-                  {shop.reviews > 0 ? `${shop.reviews} reviews` : "No reviews yet"}
+                  {liveCount > 0 ? `${liveCount} reviews` : "No reviews yet"}
                 </Text>
               </View>
             </View>
@@ -37,26 +49,26 @@ export function ShopReviewsModal({ shop, onClose }: ShopReviewsModalProps) {
             </Pressable>
           </View>
 
-          {sampleReviews.length > 0 ? (
-            <>
-              <Text style={[styles.sampleNotice, { color: colors.muted }]}>
-                Demo examples only. These are not real customer reviews.
-              </Text>
+          {liveReviews.length > 0 ? (
               <ScrollView showsVerticalScrollIndicator={false}>
-                {sampleReviews.map((review) => (
+                {liveReviews.map((review) => (
                   <View key={review.id} style={[styles.review, { backgroundColor: colors.card }]}>
                     <View style={styles.reviewHeading}>
                       <Text style={[styles.customer, { color: colors.text }]}>{review.customerName}</Text>
                       <RatingStars rating={review.rating} size={14} />
                     </View>
-                    <Text style={[styles.comment, { color: colors.muted }]}>{review.comment}</Text>
+                    {review.reviewText ? (
+                      <Text style={[styles.comment, { color: colors.muted }]}>{review.reviewText}</Text>
+                    ) : null}
+                    <Text style={[styles.comment, { color: colors.muted }]}>
+                      {new Date(review.createdAt).toLocaleDateString()}
+                    </Text>
                   </View>
                 ))}
               </ScrollView>
-            </>
           ) : (
             <Text style={[styles.empty, { color: colors.muted }]}>
-              Written customer comments are not available for this shop yet.
+              No reviews yet. Be the first to share your experience!
             </Text>
           )}
         </View>

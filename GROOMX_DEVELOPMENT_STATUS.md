@@ -61,6 +61,16 @@ changed. This continuation applied one reviewed Supabase migration to add the ex
 - Asset dimensions and Expo configuration passed source verification.
 - Native APK/AAB build and physical-device branding verification remain pending.
 
+## Customer Review System — 2026-12-23
+
+- Removed dummy review names, comments, static counts, and partner illustrative review UI.
+- Added additive `shop_reviews` migration and RLS ownership policies.
+- Added public review retrieval and authenticated customer submit/update/delete routes.
+- Added dynamic customer-shop rating/count and own-review editing.
+- Added read-only partner review visibility.
+- Frontend lint, frontend/backend TypeScript, 26 backend tests, migration dry-run, and web export passed.
+- Migration was not applied and no production data was changed.
+
 ### Dashboard notification cleanup — 2026-12-23
 
 - Removed the customer dashboard notification bell, notification cards, mark-all control, and delete UI.

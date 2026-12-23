@@ -1,15 +1,19 @@
 PROJECT: GroomX
 
 CURRENT PHASE:
-PHASE 03: Fix Booking Availability and Chair Capacity
+PHASE 04: Implement Reliable Push Notifications
 
 PHASE STATUS:
-Phase 3 local interval and trigger implementation complete; migration live testing blocked by unavailable local Supabase runtime
+Phase 4 inbox, ownership APIs, header, lifecycle, and Expo source implementation complete; live Android/FCM delivery blocked on Firebase/native build approval
 
 LAST COMPLETED PHASE:
-Phase 3 implementation is not marked completed; Phase 1 remains the last completed phase
+Phase 3 remains implementation-only pending live verification
 
 COMPLETED WORK:
+- Added Expo push ticket and receipt handling.
+- Deactivate invalid `DeviceNotRegistered` push tokens.
+- Re-register push tokens when the app becomes active.
+- Added optional Android `google-services.json` configuration wiring.
 - Added interval-overlap chair occupancy calculation.
 - Excluded slot starts whose service duration exceeds shop closing time.
 - Added an additive database trigger migration for atomic overlapping interval enforcement.

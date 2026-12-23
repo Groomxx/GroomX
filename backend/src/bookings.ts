@@ -860,10 +860,19 @@ async function expirePendingBookings(shopId?: string, customerId?: string): Prom
     if (customerId) {
       query = query.eq("customer_id", customerId);
     }
-    const { error } = await query;
+    const { data: expiredRows, error } = await query.select("id");
     if (error) {
       console.error(`Expired booking cleanup failed: ${error.code ?? ""} ${error.message}`);
       throw new BookingError("Could not refresh expired bookings.", 500);
+    }
+    for (const expired of expiredRows ?? []) {
+      await notifyBookingParty(
+        expired.id,
+        "customer",
+        "booking_expired",
+        "Booking Expired",
+        "The booking payment or approval window expired. The reserved chair is available again.",
+      );
     }
   }
 
@@ -879,10 +888,19 @@ async function expirePendingBookings(shopId?: string, customerId?: string): Prom
   if (customerId) {
     expiredApprovals = expiredApprovals.eq("customer_id", customerId);
   }
-  const { error: expirationError } = await expiredApprovals;
+  const { data: expiredApprovalRows, error: expirationError } = await expiredApprovals.select("id");
   if (expirationError) {
     console.error(`Expired approval cleanup failed: ${expirationError.code ?? ""} ${expirationError.message}`);
     throw new BookingError("Could not refresh expired booking approvals.", 500);
+  }
+  for (const expired of expiredApprovalRows ?? []) {
+    await notifyBookingParty(
+      expired.id,
+      "customer",
+      "booking_expired",
+      "Booking Expired",
+      "The three-minute shop approval window ended. The reserved chair is available again.",
+    );
   }
 
   let refunds = supabase

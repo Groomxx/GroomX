@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   BackHandler,
   Image,
   Modal,
@@ -29,16 +30,36 @@ import { ShopCard } from "../components/ShopCard";
 import { ShopReviewsModal } from "../components/ShopReviewsModal";
 import { columnWidth, contentWidth, pageWidth } from "../ui/layout";
 import { useTheme, type AppColors } from "../ui/theme";
+import {
+  deleteCustomerNotification,
+  deletePartnerNotification,
+  getCustomerNotifications,
+  getPartnerNotifications,
+  markAllCustomerNotificationsRead,
+  markAllPartnerNotificationsRead,
+  markCustomerNotificationsRead,
+  markPartnerNotificationsRead,
+  subscribeGroomXNotifications,
+  type GroomXNotification,
+} from "../../../shared/notifications";
+import { formatUnreadNotificationCount } from "../../../shared/notificationUi";
+import { getCustomerAccountProfile } from "../data/account";
+import { getPartnerAccount } from "../../../partner/lib/partner-api";
 
 type DiscoverScreenProps = {
   customerName: string | null;
   customerPhotoUrl: string | null;
   customerActivitySummary: { unreadNotifications: number; activeBookings: number } | null;
   partnerName: string | null;
+  unreadNotifications: number;
+  notificationToken: string | null;
+  notificationRole: "customer" | "partner" | null;
   onOpenCustomerLogin: () => void;
   onOpenAbout: () => void;
   onOpenAccount: () => void;
   onOpenPartnerDashboard: () => void;
+  onUnreadChange: (count: number) => void;
+  onOpenNotification: (item: GroomXNotification) => void;
   onOpenCategory: (category: Category) => void;
   onOpenShop: (shop: Shop) => void;
   shops: Shop[];
@@ -63,10 +84,15 @@ export function DiscoverScreen({
   customerPhotoUrl,
   customerActivitySummary,
   partnerName,
+  unreadNotifications,
+  notificationToken,
+  notificationRole,
   onOpenCustomerLogin,
   onOpenAbout,
   onOpenAccount,
   onOpenPartnerDashboard,
+  onUnreadChange,
+  onOpenNotification,
   onOpenCategory,
   onOpenShop,
   shops: shopSource,
@@ -88,6 +114,10 @@ export function DiscoverScreen({
   const [locationLoading, setLocationLoading] = useState(false);
   const [locationError, setLocationError] = useState("");
   const [reviewShop, setReviewShop] = useState<Shop | null>(null);
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const [notifications, setNotifications] = useState<GroomXNotification[]>([]);
+  const [notificationLoading, setNotificationLoading] = useState(false);
+  const [notificationError, setNotificationError] = useState("");
   const needle = query.trim().toLowerCase();
   const found = searchHome(needle, shopSource);
   const visibleCategories = found.categories;
@@ -112,6 +142,125 @@ export function DiscoverScreen({
     const category = categories.find((item) => item.id === id);
     if (category) {
       onOpenCategory(category);
+    }
+  }
+
+  const loadNotifications = useCallback(async (forceLoading = false) => {
+    if (!notificationToken || !notificationRole) return;
+    if (forceLoading) setNotificationLoading(true);
+    setNotificationError("");
+    try {
+      const result = notificationRole === "customer"
+        ? await getCustomerNotifications(notificationToken)
+        : await getPartnerNotifications(notificationToken);
+      setNotifications(result.notifications);
+      onUnreadChange(result.notifications.filter((item) => !item.isRead).length);
+    } catch (reason) {
+      setNotificationError(getUserFacingError(reason, "Could not load notifications."));
+    } finally {
+      if (forceLoading) setNotificationLoading(false);
+    }
+  }, [notificationToken, notificationRole, onUnreadChange]);
+
+  useEffect(() => {
+    if (!notificationOpen || !notificationToken || !notificationRole) return;
+    const timer = setInterval(() => {
+      void loadNotifications(false);
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [notificationOpen, notificationToken, notificationRole, loadNotifications]);
+
+  useEffect(() => {
+    if (!notificationOpen || !notificationToken || !notificationRole) return;
+    let active = true;
+    let unsubscribe: () => void = () => {};
+    const subscribe = async () => {
+      try {
+        const profile = notificationRole === "customer"
+          ? await getCustomerAccountProfile(notificationToken)
+          : (await getPartnerAccount(notificationToken)).account;
+        if (!active) return;
+        unsubscribe = subscribeGroomXNotifications(profile.id, () => {
+          void loadNotifications(false);
+        });
+      } catch {
+        // The panel still uses the polling fallback and displays API errors.
+      }
+    };
+    void subscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [notificationOpen, notificationToken, notificationRole, loadNotifications]);
+
+  async function openNotificationPanel() {
+    setNotificationOpen(true);
+    await loadNotifications(true);
+  }
+
+  async function markNotificationRead(item: GroomXNotification) {
+    if (!notificationToken || !notificationRole || item.isRead) return;
+    const previous = notifications;
+    const optimistic = notifications.map((notification) =>
+      notification.id === item.id
+        ? { ...notification, isRead: true, readAt: new Date().toISOString() }
+        : notification,
+    );
+    setNotifications(optimistic);
+    onUnreadChange(optimistic.filter((notification) => !notification.isRead).length);
+    try {
+      if (notificationRole === "customer") {
+        await markCustomerNotificationsRead(notificationToken, [item.id]);
+      } else {
+        await markPartnerNotificationsRead(notificationToken, [item.id]);
+      }
+    } catch (reason) {
+      setNotifications(previous);
+      onUnreadChange(previous.filter((notification) => !notification.isRead).length);
+      setNotificationError(getUserFacingError(reason, "Could not update the notification."));
+    }
+  }
+
+  async function markAllNotificationsRead() {
+    if (!notificationToken || !notificationRole) return;
+    const previous = notifications;
+    const optimistic = notifications.map((notification) => ({
+      ...notification,
+      isRead: true,
+      readAt: notification.readAt ?? new Date().toISOString(),
+    }));
+    setNotifications(optimistic);
+    onUnreadChange(0);
+    try {
+      if (notificationRole === "customer") {
+        await markAllCustomerNotificationsRead(notificationToken);
+      } else {
+        await markAllPartnerNotificationsRead(notificationToken);
+      }
+    } catch (reason) {
+      setNotifications(previous);
+      onUnreadChange(previous.filter((notification) => !notification.isRead).length);
+      setNotificationError(getUserFacingError(reason, "Could not mark notifications as read."));
+    }
+  }
+
+  async function deleteNotification(item: GroomXNotification) {
+    if (!notificationToken || !notificationRole) return;
+    const previous = notifications;
+    const optimistic = notifications.filter((notification) => notification.id !== item.id);
+    setNotifications(optimistic);
+    onUnreadChange(optimistic.filter((notification) => !notification.isRead).length);
+    try {
+      if (notificationRole === "customer") {
+        await deleteCustomerNotification(notificationToken, item.id);
+      } else {
+        await deletePartnerNotification(notificationToken, item.id);
+      }
+    } catch (reason) {
+      setNotifications(previous);
+      onUnreadChange(previous.filter((notification) => !notification.isRead).length);
+      setNotificationError(getUserFacingError(reason, "Could not delete the notification."));
     }
   }
 
@@ -209,6 +358,24 @@ export function DiscoverScreen({
                   style={styles.headerActionButton}
                 >
                   <Text style={styles.headerActionButtonText}>Login</Text>
+                </Pressable>
+              ) : null}
+              {(customerName || partnerName) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${formatUnreadNotificationCount(unreadNotifications) || "0"} unread notifications`}
+                  onPress={() => void openNotificationPanel()}
+                  style={styles.bell}
+                  hitSlop={8}
+                >
+                  <MaterialCommunityIcons name="bell-outline" size={20} color={colors.text} />
+                  {unreadNotifications > 0 ? (
+                    <View style={styles.notificationBadge}>
+                      <Text style={styles.notificationBadgeText}>
+                        {formatUnreadNotificationCount(unreadNotifications)}
+                      </Text>
+                    </View>
+                  ) : null}
                 </Pressable>
               ) : null}
               <Pressable style={styles.bell} onPress={toggle} hitSlop={8}>
@@ -335,6 +502,135 @@ export function DiscoverScreen({
           />
         </View>
       </View>
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setNotificationOpen(false)}
+        transparent
+        visible={notificationOpen}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close notifications"
+          onPress={() => setNotificationOpen(false)}
+          style={styles.notificationBackdrop}
+        >
+          <Pressable
+            accessibilityRole="button"
+            onPress={(event) => event.stopPropagation()}
+            style={styles.notificationPanel}
+          >
+            <View style={styles.notificationHeader}>
+              <View>
+                <Text style={styles.notificationTitle}>Notifications</Text>
+                <Text style={styles.notificationSubtitle}>
+                  {notifications.filter((item) => !item.isRead).length} unread
+                </Text>
+              </View>
+              <View style={styles.notificationHeaderActions}>
+                {notifications.some((item) => !item.isRead) ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => void markAllNotificationsRead()}
+                    style={styles.notificationMarkAll}
+                  >
+                    <Text style={styles.notificationMarkAllText}>Mark all read</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close notifications"
+                  onPress={() => setNotificationOpen(false)}
+                  hitSlop={8}
+                  style={styles.notificationClose}
+                >
+                  <MaterialCommunityIcons name="close" size={20} color={colors.text} />
+                </Pressable>
+              </View>
+            </View>
+            {notificationLoading ? (
+              <View style={styles.notificationState}>
+                <ActivityIndicator color={colors.accent} />
+              </View>
+            ) : notificationError ? (
+              <View style={styles.notificationState}>
+                <Text style={styles.notificationError}>{notificationError}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void loadNotifications(true)}
+                  style={styles.notificationRetry}
+                >
+                  <Text style={styles.notificationMarkAllText}>Retry</Text>
+                </Pressable>
+              </View>
+            ) : notifications.length === 0 ? (
+              <View style={styles.notificationState}>
+                <MaterialCommunityIcons name="bell-outline" size={34} color={colors.muted} />
+                <Text style={styles.notificationEmptyTitle}>No notifications yet</Text>
+                <Text style={styles.notificationEmptyText}>New GroomX updates will appear here.</Text>
+              </View>
+            ) : (
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                style={styles.notificationList}
+                contentContainerStyle={styles.notificationListContent}
+              >
+                {notifications.map((item) => (
+                  <Pressable
+                    key={item.id}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      void markNotificationRead(item);
+                      setNotificationOpen(false);
+                      onOpenNotification(item);
+                    }}
+                    style={[
+                      styles.notificationCard,
+                      item.isRead ? styles.notificationCardRead : styles.notificationCardUnread,
+                    ]}
+                  >
+                    <View style={styles.notificationCardHeader}>
+                      <Text style={styles.notificationCardTitle}>{item.title}</Text>
+                      {!item.isRead ? <View style={styles.unreadDot} /> : null}
+                    </View>
+                    <Text style={styles.notificationCardMessage}>{item.message}</Text>
+                    <Text style={styles.notificationTimestamp}>
+                      {new Date(item.createdAt).toLocaleString()}
+                    </Text>
+                    <View style={styles.notificationCardActions}>
+                      {!item.isRead ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={(event) => {
+                            event.stopPropagation();
+                            void markNotificationRead(item);
+                          }}
+                          hitSlop={6}
+                          style={styles.notificationAction}
+                        >
+                          <Text style={styles.notificationActionText}>Mark read</Text>
+                        </Pressable>
+                      ) : null}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Delete notification: ${item.title}`}
+                        onPress={(event) => {
+                          event.stopPropagation();
+                          void deleteNotification(item);
+                        }}
+                        hitSlop={6}
+                        style={styles.notificationAction}
+                      >
+                        <Text style={styles.notificationDeleteText}>Delete</Text>
+                      </Pressable>
+                    </View>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
       {highlight ? <FullscreenHighlight video={highlight} onClose={() => setHighlight(null)} /> : null}
       <ShopReviewsModal shop={reviewShop} onClose={() => setReviewShop(null)} />
     </SafeAreaView>
@@ -894,6 +1190,189 @@ function createDiscoverStyles(colors: AppColors) {
     backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
+  },
+  notificationBadge: {
+    position: "absolute",
+    top: -5,
+    right: -5,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: "#D84A4A",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  notificationBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 9,
+    fontWeight: "800",
+  },
+  notificationBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.42)",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 16,
+  },
+  notificationPanel: {
+    width: "100%",
+    maxWidth: 420,
+    maxHeight: "78%",
+    minHeight: 260,
+    borderRadius: 24,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.line,
+    overflow: "hidden",
+  },
+  notificationHeader: {
+    minHeight: 72,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  notificationTitle: {
+    color: colors.text,
+    fontSize: 20,
+    fontWeight: "800",
+  },
+  notificationSubtitle: {
+    color: colors.muted,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  notificationHeaderActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  notificationMarkAll: {
+    minHeight: 36,
+    borderRadius: 18,
+    backgroundColor: colors.pressed,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 10,
+  },
+  notificationMarkAllText: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  notificationClose: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  notificationList: {
+    flexGrow: 0,
+  },
+  notificationListContent: {
+    padding: 12,
+    gap: 10,
+  },
+  notificationCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+  },
+  notificationCardUnread: {
+    backgroundColor: colors.pressed,
+    borderColor: colors.accent,
+  },
+  notificationCardRead: {
+    backgroundColor: colors.surface,
+    borderColor: colors.line,
+  },
+  notificationCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  notificationCardTitle: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  unreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.accent,
+  },
+  notificationCardMessage: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 5,
+  },
+  notificationTimestamp: {
+    color: colors.muted,
+    fontSize: 11,
+    marginTop: 8,
+  },
+  notificationCardActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 8,
+    marginTop: 8,
+  },
+  notificationAction: {
+    minHeight: 32,
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  notificationActionText: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  notificationDeleteText: {
+    color: "#C54B4B",
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  notificationState: {
+    minHeight: 180,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20,
+  },
+  notificationError: {
+    color: "#C54B4B",
+    textAlign: "center",
+    marginBottom: 10,
+  },
+  notificationRetry: {
+    minHeight: 36,
+    borderRadius: 18,
+    backgroundColor: colors.pressed,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 14,
+  },
+  notificationEmptyTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "800",
+    marginTop: 10,
+  },
+  notificationEmptyText: {
+    color: colors.muted,
+    fontSize: 13,
+    textAlign: "center",
+    marginTop: 4,
   },
   searchRow: {
     marginTop: 16,

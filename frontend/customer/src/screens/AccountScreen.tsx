@@ -32,13 +32,6 @@ import { formatRupees } from "../data/shops";
 import { cancelCustomerBooking, getCustomerBookings, type CustomerBooking } from "../data/slots";
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme, type AppColors } from "../ui/theme";
-import {
-  getCustomerNotifications,
-  markCustomerNotificationsRead,
-  subscribeGroomXNotifications,
-  type GroomXNotification,
-} from "../../../shared/notifications";
-
 type AccountScreenProps = {
   customer: SignedInCustomer;
   customerToken: string;
@@ -105,10 +98,6 @@ export function AccountScreen({
   const [showBookings, setShowBookings] = useState(false);
   const [settingPassword, setSettingPassword] = useState(false);
   const [passwordNotice, setPasswordNotice] = useState("");
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [notifications, setNotifications] = useState<GroomXNotification[]>([]);
-  const [notificationsError, setNotificationsError] = useState("");
-  const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
   const [dismissedInitialBookingId, setDismissedInitialBookingId] = useState<string | null>(null);
   const [dashboardRetryKey, setDashboardRetryKey] = useState(0);
   const activeInitialBookingId = initialBookingId && initialBookingId !== dismissedInitialBookingId
@@ -119,7 +108,6 @@ export function AccountScreen({
     setProfileLoading(true);
     setError("");
     setProfileError("");
-    setNotificationsError("");
     setDashboardRetryKey((current) => current + 1);
   }
 
@@ -183,30 +171,6 @@ export function AccountScreen({
     };
   }, [customerToken, dashboardRetryKey]);
 
-  useEffect(() => {
-    let active = true;
-    async function loadNotifications() {
-      try {
-        const result = await getCustomerNotifications(customerToken);
-        if (active) {
-          setNotifications(result.notifications);
-          setNotificationsError("");
-        }
-      } catch (reason) {
-        if (active) {
-          setNotificationsError(getUserFacingError(reason, "Could not load notifications."));
-        }
-      }
-    }
-    void loadNotifications();
-    const unsubscribe = accountProfile?.id
-      ? subscribeGroomXNotifications(accountProfile.id, () => void loadNotifications())
-      : () => undefined;
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [customerToken, accountProfile?.id, dashboardRetryKey]);
 
   const activeCount = bookings.filter((booking) => (
     ["pending_payment", "pending_approval", "confirmed"].includes(booking.status)
@@ -231,10 +195,10 @@ export function AccountScreen({
     { label: "Completed", value: completedCount, icon: "check-circle-outline" as const },
     { label: "Payment action", value: attentionCount, icon: "credit-card-clock-outline" as const },
   ];
-  const displayedBookings = activeInitialBookingId || selectedBookingId
+  const displayedBookings = activeInitialBookingId
     ? [...bookings].sort((a, b) =>
-      Number(b.id === (activeInitialBookingId ?? selectedBookingId)) -
-      Number(a.id === (activeInitialBookingId ?? selectedBookingId)),
+      Number(b.id === activeInitialBookingId) -
+      Number(a.id === activeInitialBookingId),
     )
     : bookings;
   const profileName = accountProfile
@@ -424,7 +388,7 @@ export function AccountScreen({
           {displayedBookings.map((booking) => (
             <View key={booking.id} style={[
               styles.bookingCard,
-              booking.id === (activeInitialBookingId ?? selectedBookingId)
+              booking.id === activeInitialBookingId
                 ? { borderColor: colors.accent, borderWidth: 2 }
                 : null,
             ]}>
@@ -517,70 +481,6 @@ export function AccountScreen({
       ) : (
         <>
           <BackLink label="Home" onPress={onBack} />
-          <View style={{ alignItems: "flex-end" }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${notifications.filter((item) => !item.isRead).length} unread notifications`}
-              onPress={async () => {
-                setNotificationsOpen((open) => !open);
-                const unread = notifications.filter((item) => !item.isRead).map((item) => item.id);
-                if (!notificationsOpen && unread.length > 0) {
-                  try {
-                    await markCustomerNotificationsRead(customerToken, unread);
-                    setNotifications((current) => current.map((item) =>
-                      unread.includes(item.id) ? { ...item, isRead: true } : item,
-                    ));
-                  } catch (reason) {
-                    setNotificationsError(getUserFacingError(reason, "Could not update notifications."));
-                  }
-                }
-              }}
-              style={styles.profileAction}
-            >
-              <MaterialCommunityIcons name="bell-outline" size={22} color={colors.accent} />
-              {notifications.some((item) => !item.isRead) ? (
-                <View style={styles.notificationBadge}>
-                  <Text style={styles.notificationBadgeText}>
-                    {notifications.filter((item) => !item.isRead).length}
-                  </Text>
-                </View>
-              ) : null}
-            </Pressable>
-          </View>
-          {notificationsOpen ? (
-            <View style={styles.profileCard}>
-              <Text style={styles.detailLabel}>Notifications</Text>
-              {notificationsError ? (
-                <>
-                  <Text style={styles.error}>{notificationsError}</Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={retryDashboard}
-                    style={styles.profileAction}
-                  >
-                    <Text style={styles.profileActionText}>Retry notifications</Text>
-                  </Pressable>
-                </>
-              ) : null}
-              {notifications.length === 0 ? (
-                <Text style={styles.profileNote}>No notifications yet.</Text>
-              ) : notifications.slice(0, 20).map((item) => (
-                <Pressable
-                  key={item.id}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    setNotificationsOpen(false);
-                    setSelectedBookingId(item.bookingId);
-                    setShowBookings(Boolean(item.bookingId));
-                  }}
-                  style={[styles.detailCard, !item.isRead && { borderColor: colors.accent }]}
-                >
-                  <Text style={styles.detailLabel}>{item.title}</Text>
-                  <Text style={styles.detailValue}>{item.message}</Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
 
           <View style={styles.hero}>
             <View style={styles.avatarContainer}>
@@ -894,23 +794,6 @@ function createAccountStyles(colors: AppColors) {
       color: colors.accent,
       fontSize: 11,
       fontWeight: "800",
-    },
-    notificationBadge: {
-      alignItems: "center",
-      backgroundColor: "#b42318",
-      borderRadius: 9,
-      height: 18,
-      justifyContent: "center",
-      minWidth: 18,
-      position: "absolute",
-      right: -2,
-      top: -2,
-    },
-    notificationBadgeText: {
-      color: colors.accentText,
-      fontSize: 10,
-      fontWeight: "800",
-      paddingHorizontal: 4,
     },
     avatarImage: {
       height: "100%",

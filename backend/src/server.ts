@@ -76,7 +76,10 @@ import { supabase } from "./supabase.ts";
 import {
   listRecipientNotifications,
   markRecipientNotificationsRead,
+  markAllRecipientNotificationsRead,
+  archiveRecipientNotification,
   registerPushToken,
+  deactivatePushToken,
 } from "./notifications.ts";
 import { consumeRateLimit } from "./rateLimit.ts";
 
@@ -664,19 +667,38 @@ async function handleCustomerNotifications(req: IncomingMessage, res: ServerResp
     }
     return;
   }
-  if (req.method !== "PATCH") {
-    send(res, 405, { error: "Use GET or PATCH for notifications." }, { allow: "GET, PATCH, OPTIONS" });
+  if (req.method === "DELETE") {
+    const body = await readBody(req, res, (value): value is { notificationId: string } =>
+      isRecord(value) &&
+      Object.keys(value).length === 1 &&
+      typeof value.notificationId === "string",
+    );
+    if (!body) return;
+    try {
+      await archiveRecipientNotification(session.userId, "customer", body.notificationId);
+      send(res, 200, { ok: true });
+    } catch (error) {
+      send(res, 400, { error: error instanceof Error ? error.message : "Could not delete the notification." });
+    }
     return;
   }
-  const body = await readBody(req, res, (value): value is { notificationIds: string[] } =>
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use GET, PATCH or DELETE for notifications." }, { allow: "GET, PATCH, DELETE, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, (value): value is { notificationIds?: string[]; markAll?: true } =>
     isRecord(value) &&
-    Object.keys(value).length === 1 &&
-    Array.isArray(value.notificationIds) &&
-    value.notificationIds.every((id) => typeof id === "string"),
+    ((Object.keys(value).length === 1 && Array.isArray(value.notificationIds) &&
+      value.notificationIds.every((id) => typeof id === "string")) ||
+      (Object.keys(value).length === 1 && value.markAll === true)),
   );
   if (!body) return;
   try {
-    await markRecipientNotificationsRead(session.userId, "customer", body.notificationIds);
+    if (body.markAll) {
+      await markAllRecipientNotificationsRead(session.userId, "customer");
+    } else if (body.notificationIds) {
+      await markRecipientNotificationsRead(session.userId, "customer", body.notificationIds);
+    }
     send(res, 200, { ok: true });
   } catch (error) {
     send(res, 500, { error: error instanceof Error ? error.message : "Could not update notifications." });
@@ -694,19 +716,38 @@ async function handlePartnerNotifications(req: IncomingMessage, res: ServerRespo
     }
     return;
   }
-  if (req.method !== "PATCH") {
-    send(res, 405, { error: "Use GET or PATCH for notifications." }, { allow: "GET, PATCH, OPTIONS" });
+  if (req.method === "DELETE") {
+    const body = await readBody(req, res, (value): value is { notificationId: string } =>
+      isRecord(value) &&
+      Object.keys(value).length === 1 &&
+      typeof value.notificationId === "string",
+    );
+    if (!body) return;
+    try {
+      await archiveRecipientNotification(session.userId, "partner", body.notificationId);
+      send(res, 200, { ok: true });
+    } catch (error) {
+      send(res, 400, { error: error instanceof Error ? error.message : "Could not delete the notification." });
+    }
     return;
   }
-  const body = await readBody(req, res, (value): value is { notificationIds: string[] } =>
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use GET, PATCH or DELETE for notifications." }, { allow: "GET, PATCH, DELETE, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, (value): value is { notificationIds?: string[]; markAll?: true } =>
     isRecord(value) &&
-    Object.keys(value).length === 1 &&
-    Array.isArray(value.notificationIds) &&
-    value.notificationIds.every((id) => typeof id === "string"),
+    ((Object.keys(value).length === 1 && Array.isArray(value.notificationIds) &&
+      value.notificationIds.every((id) => typeof id === "string")) ||
+      (Object.keys(value).length === 1 && value.markAll === true)),
   );
   if (!body) return;
   try {
-    await markRecipientNotificationsRead(session.userId, "partner", body.notificationIds);
+    if (body.markAll) {
+      await markAllRecipientNotificationsRead(session.userId, "partner");
+    } else if (body.notificationIds) {
+      await markRecipientNotificationsRead(session.userId, "partner", body.notificationIds);
+    }
     send(res, 200, { ok: true });
   } catch (error) {
     send(res, 500, { error: error instanceof Error ? error.message : "Could not update notifications." });
@@ -714,8 +755,8 @@ async function handlePartnerNotifications(req: IncomingMessage, res: ServerRespo
 }
 
 async function handlePushToken(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (req.method !== "POST") {
-    send(res, 405, { error: "Use POST to register this device." }, { allow: "POST, OPTIONS" });
+  if (req.method !== "POST" && req.method !== "DELETE") {
+    send(res, 405, { error: "Use POST or DELETE for this device." }, { allow: "POST, DELETE, OPTIONS" });
     return;
   }
   const body = await readBody(req, res, (value): value is {
@@ -741,13 +782,18 @@ async function handlePushToken(req: IncomingMessage, res: ServerResponse): Promi
     return;
   }
   try {
-    await registerPushToken({
-      authUserId: data.user.id,
-      role: body.role,
-      expoPushToken: body.expoPushToken,
-      deviceId: body.deviceId,
-    });
-    send(res, 200, { ok: true });
+    if (req.method === "DELETE") {
+      await deactivatePushToken(data.user.id, body.role, body.expoPushToken);
+      send(res, 200, { ok: true });
+    } else {
+      await registerPushToken({
+        authUserId: data.user.id,
+        role: body.role,
+        expoPushToken: body.expoPushToken,
+        deviceId: body.deviceId,
+      });
+      send(res, 200, { ok: true });
+    }
   } catch (error) {
     send(res, 400, { error: error instanceof Error ? error.message : "Could not register this device." });
   }

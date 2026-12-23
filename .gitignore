@@ -159,6 +159,9 @@ vite.config.ts.timestamp-*
 .nx/workspace-data
 .nx/migrate-runs
 frontend/credentials.json
+google-services.json
+google-services*.json
+GoogleService-Info.plist
 
 # Local signing credentials and private key material
 **/credentials.json

@@ -18,10 +18,7 @@ import { getUserFacingError } from "../../shared/api";
 import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
 import { getSupabaseClient } from "../../shared/supabase";
 import {
-  getPartnerNotifications,
-  markPartnerNotificationsRead,
-  subscribeGroomXNotifications,
-  type GroomXNotification,
+  deactivateGroomXPushToken,
 } from "../../shared/notifications";
 import { ShopApplicationForm } from "../components/ShopApplicationForm";
 import { PartnerAnalyticsPanel } from "../components/PartnerAnalytics";
@@ -246,9 +243,6 @@ export default function PartnerHomeScreen({
   const [editingShopDetails, setEditingShopDetails] = useState(false);
   const [savingShopDetails, setSavingShopDetails] = useState(false);
   const [shopProfileDraft, setShopProfileDraft] = useState<PartnerShopProfileUpdate | null>(null);
-  const [notifications, setNotifications] = useState<GroomXNotification[]>([]);
-  const [notificationsError, setNotificationsError] = useState("");
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   useEffect(() => {
     if (partnerName) onPartnerNameChange?.(partnerName);
@@ -391,66 +385,6 @@ export default function PartnerHomeScreen({
     };
   }, [bookingShopId, mode, token]);
 
-  useEffect(() => {
-    if (!token || !partnerAccount?.id) return;
-    let active = true;
-    const refresh = async () => {
-      try {
-        const result = await getPartnerNotifications(token);
-        if (active) {
-          setNotifications(result.notifications);
-          setNotificationsError("");
-        }
-      } catch (reason) {
-        if (active) {
-          setNotificationsError(getUserFacingError(reason, "Could not load notifications."));
-        }
-      }
-    };
-    void refresh();
-    const unsubscribe = subscribeGroomXNotifications(partnerAccount.id, () => void refresh());
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [partnerAccount?.id, token]);
-
-  async function togglePartnerNotifications() {
-    const opening = !notificationsOpen;
-    setNotificationsOpen(opening);
-    if (!opening) return;
-    const unread = notifications.filter((item) => !item.isRead).map((item) => item.id);
-    if (unread.length === 0) return;
-    try {
-      await markPartnerNotificationsRead(token, unread);
-      setNotifications((current) => current.map((item) =>
-        unread.includes(item.id) ? { ...item, isRead: true } : item,
-      ));
-    } catch (reason) {
-      setNotificationsError(getUserFacingError(reason, "Could not update notifications."));
-    }
-  }
-
-  async function openPartnerNotification(item: GroomXNotification) {
-    setNotificationsOpen(false);
-    if (!item.isRead) {
-      try {
-        await markPartnerNotificationsRead(token, [item.id]);
-        setNotifications((current) => current.map((notification) =>
-          notification.id === item.id ? { ...notification, isRead: true } : notification,
-        ));
-      } catch (reason) {
-        setNotificationsError(getUserFacingError(reason, "Could not update notification status."));
-      }
-    }
-    const shopId = typeof item.data.shopId === "string" ? item.data.shopId : "";
-    if (shopId && shops.some((shop) => shop.id === shopId)) {
-      setSelectedNotificationBookingId(item.bookingId ?? "");
-      await openBookings(shopId);
-    } else {
-      setMode("shops");
-    }
-  }
 
   async function retryLoadPartnerAccount() {
     setError("");
@@ -915,6 +849,14 @@ export default function PartnerHomeScreen({
   }
 
   async function signOut() {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      const { data } = await supabase.auth.getSession();
+      if (data.session) {
+        await deactivateGroomXPushToken(data.session.access_token, "partner").catch(() => undefined);
+      }
+      await supabase.auth.signOut();
+    }
     await deleteSession(sessionKey);
     setLocalToken("");
     onPartnerTokenChange?.("");
@@ -1275,29 +1217,6 @@ export default function PartnerHomeScreen({
             )}
 
             <Text style={styles.dashboardSectionTitle}>Manage your business</Text>
-            <ActionButton
-              title={`Notifications${notifications.some((item) => !item.isRead) ? ` (${notifications.filter((item) => !item.isRead).length} new)` : ""}`}
-              onPress={() => void togglePartnerNotifications()}
-            />
-            {notificationsOpen ? (
-              <View style={styles.shopCard}>
-                {notificationsError ? <Text style={styles.error}>{notificationsError}</Text> : null}
-                {notifications.length === 0 ? (
-                  <Text style={styles.shopAddress}>No notifications yet.</Text>
-                ) : notifications.slice(0, 25).map((item) => (
-                  <Pressable
-                    key={item.id}
-                    accessibilityRole="button"
-                    onPress={() => void openPartnerNotification(item)}
-                    style={styles.dashboardTile}
-                  >
-                    <Text style={styles.shopName}>{item.title}</Text>
-                    <Text style={styles.shopAddress}>{item.message}</Text>
-                    {!item.isRead ? <Text style={styles.status}>New</Text> : null}
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
             <View style={styles.dashboardGrid}>
               {dashboardActions.map((action) => (
                 <Pressable

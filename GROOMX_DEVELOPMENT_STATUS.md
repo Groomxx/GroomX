@@ -12,6 +12,43 @@ No production records, credentials, Render deployment, EAS configuration, or OTA
 changed. This continuation applied one reviewed Supabase migration to add the existing
 `notifications` table to `supabase_realtime`.
 
+## Phase 4 status — 2026-12-23
+
+### Landing notification popup
+
+- The Discover-page notification bell now opens a modal on the current page instead of a dashboard.
+- Customer and partner data are fetched through their role-specific authenticated APIs.
+- Individual read, mark-all-read, delete, unread badge, timestamps, empty/loading/error states, and close behavior were implemented.
+- The popup includes a 15-second open-panel refresh fallback and a Realtime Supabase notification subscription.
+- Optimistic read/delete updates roll back on API failure.
+- Added a direct Discover-page notification modal with mark-one, mark-all, delete, timestamps, unread styling, and 99+ badge formatting.
+- Added polling while the popup is open and a cleaned-up Supabase notification Realtime subscription.
+- Unauthenticated customer and partner notification routes were verified as HTTP 401.
+
+### Dashboard notification cleanup — 2026-12-23
+
+- Removed the customer dashboard notification bell, notification cards, mark-all control, and delete UI.
+- Removed the customer dashboard notification fetch and Realtime subscription state.
+- Removed the partner dashboard notification CTA, notification heading/list, and delete UI.
+- Removed dashboard-specific notification fetch and management imports/functions.
+- Preserved the Discover-page bell, popup, read/delete APIs, Realtime refresh, and partner notification tap routing.
+
+The notification source implementation is substantially complete locally:
+
+- Mark-all-read and individual notification delete APIs were added for customer and partner accounts.
+- Push-token logout deactivation was added.
+- The authenticated Discover header now has a notification bell and unread badge.
+- Customer and partner notification panels now support mark-all and delete actions.
+- Booking-expired notification event support was added.
+- Expo receipt handling and app-resume token registration remain intact.
+
+Phase 4 is not complete until native Android delivery is live-tested. No Firebase project or
+credential was created. No `google-services.json` exists in the repository. A native Android
+build is required after Firebase/EAS credentials are approved and configured.
+
+No migration was applied, no Git push occurred, no OTA update was published, and no Render or
+production database change was made during this continuation.
+
 ## Application versions
 
 - Expo: `~58.1.1`

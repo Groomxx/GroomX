@@ -40,9 +40,12 @@ import {
   type GoogleProfile,
 } from "./shared/googleAuth";
 import {
+  deactivateGroomXPushToken,
   getCustomerNotifications,
+  getPartnerNotifications,
   registerGroomXPushToken,
   subscribeGroomXNotifications,
+  type GroomXNotification,
 } from "./shared/notifications";
 import { restoreBackendSession } from "./shared/sessionRestore";
 import * as Notifications from "expo-notifications";
@@ -67,6 +70,7 @@ function AppRoot() {
     unreadNotifications: number;
     activeBookings: number;
   } | null>(null);
+  const [partnerUnreadNotifications, setPartnerUnreadNotifications] = useState(0);
   const [customerPhoto, setCustomerPhoto] = useState<{ token: string; url: string } | null>(null);
   const [notificationBookingId, setNotificationBookingId] = useState<string | null>(null);
   const [partnerNotificationTarget, setPartnerNotificationTarget] = useState<{
@@ -166,14 +170,21 @@ function AppRoot() {
     const supabase = getSupabaseClient();
     if (!supabase) return;
     let active = true;
-    void supabase.auth.getSession().then(({ data, error }) => {
+    const registerCustomerToken = () => {
+      void supabase.auth.getSession().then(({ data, error }) => {
       if (!active || error || !data.session) return;
       void registerGroomXPushToken(data.session.access_token, "customer").catch((reason) => {
         console.warn("Customer notification registration could not complete.", reason);
       });
+      });
+    };
+    registerCustomerToken();
+    const appStateSubscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") registerCustomerToken();
     });
     return () => {
       active = false;
+      appStateSubscription.remove();
     };
   }, [customerToken]);
 
@@ -182,14 +193,44 @@ function AppRoot() {
     const supabase = getSupabaseClient();
     if (!supabase) return;
     let active = true;
-    void supabase.auth.getSession().then(({ data, error }) => {
+    const registerPartnerToken = () => {
+      void supabase.auth.getSession().then(({ data, error }) => {
       if (!active || error || !data.session) return;
       void registerGroomXPushToken(data.session.access_token, "partner").catch((reason) => {
         console.warn("Partner notification registration could not complete.", reason);
       });
+      });
+    };
+    registerPartnerToken();
+    const appStateSubscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") registerPartnerToken();
     });
     return () => {
       active = false;
+      appStateSubscription.remove();
+    };
+  }, [partnerInitialToken]);
+
+  useEffect(() => {
+    if (!partnerInitialToken) return;
+    let active = true;
+    const refreshPartnerNotifications = async () => {
+      try {
+        const result = await getPartnerNotifications(partnerInitialToken);
+        if (active) {
+          setPartnerUnreadNotifications(result.notifications.filter((item) => !item.isRead).length);
+        }
+      } catch {
+        if (active) setPartnerUnreadNotifications(0);
+      }
+    };
+    void refreshPartnerNotifications();
+    const appStateSubscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void refreshPartnerNotifications();
+    });
+    return () => {
+      active = false;
+      appStateSubscription.remove();
     };
   }, [partnerInitialToken]);
 
@@ -592,6 +633,7 @@ function AppRoot() {
           setPartnerInitialToken("");
           setPartnerDisplayName("");
           setPartnerInitialMode("login");
+          setPartnerUnreadNotifications(0);
           await setSession(
             "groomx-customer-session",
             JSON.stringify({ customer: result.customer, token: result.token }),
@@ -986,7 +1028,15 @@ function AppRoot() {
   }, [accountOpen, loginOpen, partnerOpen, aboutOpen, adminOpen, adminLoginOnly, adminLoginReturnTo, bookingOpen, selectedShop, selectedCategory, passwordRecovery, closeAdmin, finishPasswordRecovery]);
 
   function logout() {
-    void getSupabaseClient()?.auth.signOut();
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase.auth.getSession().then(({ data }) => {
+        if (data.session) {
+          void deactivateGroomXPushToken(data.session.access_token, "customer").catch(() => undefined);
+        }
+        void supabase.auth.signOut();
+      });
+    }
     void deleteSession("groomx-customer-session");
     void deleteSession("groomx-partner-session");
     setSignedIn(false);
@@ -1015,10 +1065,36 @@ function AppRoot() {
       }
       customerActivitySummary={customerActivitySummary}
       partnerName={partnerDisplayName || null}
+      unreadNotifications={customer
+        ? (customerActivitySummary?.unreadNotifications ?? 0)
+        : partnerUnreadNotifications}
+      notificationToken={customerToken || partnerInitialToken || null}
+      notificationRole={customer ? "customer" : partnerDisplayName ? "partner" : null}
       onOpenCustomerLogin={() => setLoginOpen(true)}
       onOpenAbout={() => setAboutOpen(true)}
       onOpenAccount={() => setAccountOpen(true)}
       onOpenPartnerDashboard={() => setPartnerOpen(true)}
+      onUnreadChange={(count) => {
+        if (customer) {
+          setCustomerActivitySummary((current) => current
+            ? { ...current, unreadNotifications: count }
+            : { unreadNotifications: count, activeBookings: 0 });
+        } else {
+          setPartnerUnreadNotifications(count);
+        }
+      }}
+      onOpenNotification={(item: GroomXNotification) => {
+        if (customer) {
+          setNotificationBookingId(item.bookingId);
+          setAccountOpen(Boolean(item.bookingId));
+        } else if (partnerDisplayName) {
+          setPartnerNotificationTarget({
+            shopId: typeof item.data.shopId === "string" ? item.data.shopId : "",
+            bookingId: item.bookingId ?? "",
+          });
+          setPartnerOpen(true);
+        }
+      }}
       onOpenCategory={openCategory}
       onOpenShop={openShop}
       shops={visibleShops}

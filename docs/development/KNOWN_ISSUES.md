@@ -28,6 +28,8 @@
 - Live shop schedule database persistence
 - Live overlapping-duration booking capacity
 - Live database trigger concurrency protection
+- Live Android foreground, background, and terminated push delivery
+- Matching Firebase `google-services.json` and EAS FCM credentials
 - Live local backend from a physical Android device
 - Cross-screen theme contrast
 - Admin layout on narrow screens

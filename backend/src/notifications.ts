@@ -8,7 +8,8 @@ export type GroomXNotificationType =
   | "customer_arrived"
   | "service_completed"
   | "booking_no_show"
-  | "booking_rescheduled";
+  | "booking_rescheduled"
+  | "booking_expired";
 
 type CreateNotificationInput = {
   recipientUserId: string;
@@ -61,6 +62,8 @@ async function sendExpoPush(
     title,
     body: message,
     sound: "default",
+    priority: "high",
+    _contentAvailable: true,
     channelId: "groomx-bookings",
     data,
   }));
@@ -156,6 +159,81 @@ async function sendExpoPush(
       console.error("Expo push ticket reported a delivery error:", {
         tokenIndex: index,
         error: ticketError,
+      });
+    }
+  }
+
+  const ticketIds = payload.data
+    .filter((ticket): ticket is Record<string, unknown> =>
+      typeof ticket === "object" && ticket !== null && typeof ticket.status === "string",
+    )
+    .filter((ticket) => ticket.status === "ok" && typeof ticket.id === "string")
+    .map((ticket) => ticket.id as string);
+
+  if (ticketIds.length > 0) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    try {
+      const receiptResponse = await fetch("https://exp.host/--/api/v2/push/getReceipts", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify({ ids: ticketIds }),
+      });
+      if (!receiptResponse.ok) {
+        console.error("Expo push receipt lookup failed:", { status: receiptResponse.status });
+        return;
+      }
+      const receiptPayload: unknown = await receiptResponse.json();
+      if (
+        typeof receiptPayload !== "object" ||
+        receiptPayload === null ||
+        !("data" in receiptPayload) ||
+        typeof receiptPayload.data !== "object" ||
+        receiptPayload.data === null
+      ) {
+        console.error("Expo push receipt lookup returned unreadable data.");
+        return;
+      }
+      for (const [ticketIndex, ticketId] of ticketIds.entries()) {
+        const ticket = (receiptPayload.data as Record<string, unknown>)[ticketId];
+        if (typeof ticket !== "object" || ticket === null || !("status" in ticket)) continue;
+        if (ticket.status === "ok") continue;
+        const details =
+          "details" in ticket && typeof ticket.details === "object" && ticket.details !== null
+            ? ticket.details
+            : null;
+        const receiptError =
+          details && "error" in details && typeof details.error === "string"
+            ? details.error
+            : "unknown";
+        if (receiptError === "DeviceNotRegistered") {
+          const tokenIndex = payload.data.findIndex(
+            (ticketValue) =>
+              typeof ticketValue === "object" &&
+              ticketValue !== null &&
+              "id" in ticketValue &&
+              ticketValue.id === ticketId,
+          );
+          const pushToken = tokenIndex >= 0 ? uniqueTokens[tokenIndex] : uniqueTokens[ticketIndex];
+          if (pushToken) {
+            await supabase
+              .from("push_tokens")
+              .update({ is_active: false })
+              .eq("user_id", recipientUserId)
+              .eq("role", recipientRole)
+              .eq("expo_push_token", pushToken);
+          }
+        } else {
+          console.error("Expo push receipt reported a delivery error:", {
+            error: receiptError,
+          });
+        }
+      }
+    } catch (error) {
+      console.error("Expo push receipt lookup could not be sent:", {
+        errorName: error instanceof Error ? error.name : "unknown",
       });
     }
   }
@@ -356,4 +434,56 @@ export async function markRecipientNotificationsRead(
     .eq("recipient_role", role)
     .in("id", notificationIds);
   if (error) throw new Error("Could not update notification read status.");
+}
+
+export async function markAllRecipientNotificationsRead(
+  recipientUserId: string,
+  role: "customer" | "partner",
+): Promise<void> {
+  const { error } = await supabase
+    .from("notifications")
+    .update({ is_read: true, read_at: new Date().toISOString() })
+    .eq("recipient_user_id", recipientUserId)
+    .eq("recipient_role", role)
+    .eq("is_read", false)
+    .is("archived_at", null);
+  if (error) throw new Error("Could not mark all notifications as read.");
+}
+
+export async function archiveRecipientNotification(
+  recipientUserId: string,
+  role: "customer" | "partner",
+  notificationId: string,
+): Promise<void> {
+  const { data, error } = await supabase
+    .from("notifications")
+    .update({ archived_at: new Date().toISOString() })
+    .eq("id", notificationId)
+    .eq("recipient_user_id", recipientUserId)
+    .eq("recipient_role", role)
+    .is("archived_at", null)
+    .select("id")
+    .maybeSingle();
+  if (error) throw new Error("Could not delete the notification.");
+  if (!data) throw new Error("This notification was not found.");
+}
+
+export async function deactivatePushToken(
+  authUserId: string,
+  role: "customer" | "partner",
+  expoPushToken: string,
+): Promise<void> {
+  const account =
+    role === "customer"
+      ? await supabase.from("users").select("id").eq("supabase_auth_user_id", authUserId).maybeSingle()
+      : await supabase.from("partner_accounts").select("id").eq("supabase_auth_user_id", authUserId).maybeSingle();
+  if (account.error) throw new Error("Could not deactivate the device notification.");
+  if (!account.data) throw new Error("Could not identify the account for notifications.");
+  const { error } = await supabase
+    .from("push_tokens")
+    .update({ is_active: false, updated_at: new Date().toISOString() })
+    .eq("user_id", account.data.id)
+    .eq("role", role)
+    .eq("expo_push_token", expoPushToken);
+  if (error) throw new Error("Could not deactivate the device notification.");
 }

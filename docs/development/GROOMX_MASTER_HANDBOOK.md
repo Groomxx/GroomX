@@ -159,4 +159,6 @@ Phase 1 was completed. The Phase 2 source fix adds `phone` and `openingHours` to
 
 Phase 3 now has local interval-overlap availability logic and an additive database trigger migration. It is not completed until the migration is applied to an isolated development database and live overlap, cancellation, expiry, and Android tests pass.
 
+Phase 4 source hardening is complete. Expo Push tickets and receipts are now processed, invalid tokens are deactivated, and push registration refreshes on app resume. Native Android FCM delivery remains unverified because no `google-services.json` is present in the repository.
+
 Phase 3 onward must proceed only one phase at a time and only after owner approval.

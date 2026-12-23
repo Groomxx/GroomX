@@ -2,6 +2,22 @@
 
 ## 2026-12-23
 
+### Phase 4 — Reliable Push Notifications
+
+- Added mark-all-read and individual archive/delete APIs for customer and partner notifications.
+- Added notification bell and unread badge to the authenticated Discover header.
+- Added customer/partner mark-all and delete controls.
+- Added push-token deactivation during logout.
+- Added booking-expired notification event support.
+
+- Added high-priority Expo Push message fields.
+- Added Expo push receipt polling and invalid-device token cleanup.
+- Re-registered customer and partner push tokens on app resume.
+- Added optional `GOOGLE_SERVICES_JSON` Expo Android configuration.
+- Documented Android FCM credential files as ignored secrets.
+- Backend tests, backend/frontend type checks, frontend lint, Expo config, and diff checks passed.
+- No live Android push delivery or native credential verification was performed.
+
 ### Phase 3 — Fix Booking Availability and Chair Capacity
 
 - Replaced exact-start-only availability capacity counting with interval overlap counting.

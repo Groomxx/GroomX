@@ -317,6 +317,28 @@ export function getMyShops(token: string): Promise<{ shops: PartnerShop[] }> {
   return request<{ shops: PartnerShop[] }>("/partner/shops", token);
 }
 
+export function getPartnerShopReviews(
+  token: string,
+  shopId: string,
+): Promise<{
+  averageRating: number;
+  reviewCount: number;
+  reviews: {
+    id: string;
+    customerId: string;
+    customerName: string;
+    rating: number;
+    reviewText: string;
+    createdAt: string;
+    updatedAt: string;
+  }[];
+}> {
+  return request(
+    `/shops/${encodeURIComponent(shopId)}/reviews`,
+    token,
+  );
+}
+
 export function getPartnerAccount(token: string): Promise<{ account: PartnerAccountProfile }> {
   return request<{ account: PartnerAccountProfile }>("/partner/account", token);
 }

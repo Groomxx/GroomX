@@ -40,6 +40,26 @@ function containsOnlyStrings<const Fields extends readonly string[]>(
   return containsOnly(value, [...fields]) && fields.every((field) => typeof value[field] === "string");
 }
 
+export function isPartnerShopProfileUpdateBody(value: unknown): value is PartnerShopProfileUpdate {
+  const stringFields = ["name", "description", "phone", "address", "area", "city", "state", "postalCode"];
+  if (
+    !isRecord(value) ||
+    !Object.keys(value).every((field) => [...stringFields, "openingHours"].includes(field)) ||
+    ![...stringFields, "openingHours"].every((field) => Object.prototype.hasOwnProperty.call(value, field)) ||
+    !stringFields.every((field) => typeof value[field] === "string") ||
+    !Array.isArray(value.openingHours)
+  ) {
+    return false;
+  }
+  return value.openingHours.every((hours) =>
+    isRecord(hours) &&
+    typeof hours.day === "string" &&
+    typeof hours.open === "boolean" &&
+    (hours.opensAt === null || typeof hours.opensAt === "string") &&
+    (hours.closesAt === null || typeof hours.closesAt === "string"),
+  );
+}
+
 export function parseProfileNameUpdate(value: unknown): ProfileInputResult<ProfileNameUpdate> {
   const fields = ["firstName", "secondName", "lastName"];
   if (
@@ -105,22 +125,50 @@ export function parsePartnerShopProfileUpdate(value: unknown): ProfileInputResul
   };
   const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
   const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
-  if (
-    update.openingHours.length !== 7 ||
-    !update.openingHours.every((hours, index) =>
-      isRecord(hours) &&
-      hours.day === weekdays[index] &&
-      typeof hours.open === "boolean" &&
-      (hours.opensAt === null || (typeof hours.opensAt === "string" && timePattern.test(hours.opensAt))) &&
-      (hours.closesAt === null || (typeof hours.closesAt === "string" && timePattern.test(hours.closesAt))) &&
-      (!hours.open || (
-        typeof hours.opensAt === "string" &&
-        typeof hours.closesAt === "string" &&
-        hours.opensAt < hours.closesAt
-      )),
-    )
-  ) {
-    return { error: "Enter valid opening and closing times for all seven days." };
+  if (update.openingHours.length !== 7) {
+    return { error: "Add opening hours for all seven days." };
+  }
+  for (let index = 0; index < weekdays.length; index += 1) {
+    const day = weekdays[index];
+    const hours = update.openingHours[index];
+    if (
+      !isRecord(hours) ||
+      hours.day !== day ||
+      typeof hours.open !== "boolean"
+    ) {
+      return { error: `Enter a valid schedule entry for ${day}.` };
+    }
+    if (
+      hours.opensAt !== null &&
+      (typeof hours.opensAt !== "string" || !timePattern.test(hours.opensAt))
+    ) {
+      return { error: `Enter a valid opening time for ${day}.` };
+    }
+    if (
+      hours.closesAt !== null &&
+      (typeof hours.closesAt !== "string" || !timePattern.test(hours.closesAt))
+    ) {
+      return { error: `Enter a valid closing time for ${day}.` };
+    }
+    if (
+      hours.open &&
+      (
+        typeof hours.opensAt !== "string" ||
+        typeof hours.closesAt !== "string" ||
+        hours.opensAt >= hours.closesAt
+      )
+    ) {
+      return { error: `Enter a closing time later than the opening time for ${day}.` };
+    }
+  }
+  update.openingHours = update.openingHours.map((hours) => ({
+    day: hours.day,
+    open: hours.open,
+    opensAt: hours.open ? hours.opensAt : null,
+    closesAt: hours.open ? hours.closesAt : null,
+  }));
+  if (!update.openingHours.some((hours) => hours.open)) {
+    return { error: "Mark at least one day as open." };
   }
   if (
     update.name.length < 2 ||

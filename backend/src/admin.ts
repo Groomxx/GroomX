@@ -1,4 +1,7 @@
 import { supabase } from "./supabase.ts";
+import { normalizeAdminSearchQuery } from "./adminSearch.ts";
+
+export { normalizeAdminSearchQuery };
 
 type AdminService = {
   name: string;
@@ -104,6 +107,36 @@ export type AdminBusiness = {
   ownerName: string;
   ownerEmail: string;
   ownerPhone: string;
+};
+
+export type AdminSearchResult = {
+  customers: Array<{
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    createdAt: string;
+  }>;
+  partners: Array<{
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    createdAt: string;
+    isVerified: boolean;
+  }>;
+  businesses: Array<{
+    id: string;
+    name: string;
+    phone: string;
+    address: string;
+    city: string;
+    state: string;
+    status: "pending" | "verified" | "rejected";
+    createdAt: string;
+    ownerName: string;
+    ownerEmail: string;
+  }>;
 };
 
 export type AdminShopApplication = {
@@ -244,6 +277,172 @@ export async function listAdminPartners(
     throw new Error(`Could not load partner accounts: ${error.message}`);
   }
   return accountPage((data ?? []) as AdminAccountRow[], count ?? 0, page, pageSize);
+}
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[%_]/g, (character) => `\\${character}`).replace(/,/g, "");
+}
+
+export async function globalAdminSearch(query: string): Promise<AdminSearchResult> {
+  const pattern = `%${escapeLikePattern(query)}%`;
+
+  const [customerResult, partnerResult, shopFieldResult] = await Promise.all([
+    supabase
+      .from("users")
+      .select("id, first_name, second_name, last_name, email, phone, created_at")
+      .or(`first_name.ilike.${pattern},second_name.ilike.${pattern},last_name.ilike.${pattern},email.ilike.${pattern},phone.ilike.${pattern}`)
+      .order("created_at", { ascending: false })
+      .limit(25),
+    supabase
+      .from("partner_accounts")
+      .select("id, first_name, second_name, last_name, email, phone, is_verified, created_at")
+      .or(`first_name.ilike.${pattern},second_name.ilike.${pattern},last_name.ilike.${pattern},email.ilike.${pattern},phone.ilike.${pattern}`)
+      .order("created_at", { ascending: false })
+      .limit(25),
+    supabase
+      .from("partner_shops")
+      .select("id, owner_id, name, phone, address, area, city, state, verification_status, created_at")
+      .or(`name.ilike.${pattern},phone.ilike.${pattern},address.ilike.${pattern},area.ilike.${pattern},city.ilike.${pattern},state.ilike.${pattern}`)
+      .order("created_at", { ascending: false })
+      .limit(25),
+  ]);
+
+  if (customerResult.error) throw new Error("Could not search customer accounts.");
+  if (partnerResult.error) throw new Error("Could not search partner accounts.");
+  if (shopFieldResult.error) throw new Error("Could not search businesses.");
+
+  let customerRows = (customerResult.data ?? []) as AdminAccountRow[];
+  let partnerRows = (partnerResult.data ?? []) as AdminAccountRow[];
+  let shopFieldRows = (shopFieldResult.data ?? []) as Array<{
+    id: string;
+    owner_id: string;
+    name: string;
+    phone: string;
+    address: string;
+    area: string;
+    city: string;
+    state: string;
+    verification_status: "pending" | "verified" | "rejected";
+    created_at: string;
+  }>;
+
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(query)) {
+    const [customerIdResult, partnerIdResult, shopIdResult] = await Promise.all([
+      supabase.from("users").select("id, first_name, second_name, last_name, email, phone, created_at").eq("id", query).limit(1),
+      supabase.from("partner_accounts").select("id, first_name, second_name, last_name, email, phone, is_verified, created_at").eq("id", query).limit(1),
+      supabase.from("partner_shops").select("id, owner_id, name, phone, address, area, city, state, verification_status, created_at").eq("id", query).limit(1),
+    ]);
+    if (!customerIdResult.error) customerRows = [...customerRows, ...((customerIdResult.data ?? []) as AdminAccountRow[])];
+    if (!partnerIdResult.error) partnerRows = [...partnerRows, ...((partnerIdResult.data ?? []) as AdminAccountRow[])];
+    if (!shopIdResult.error) {
+      shopFieldRows = [...shopFieldRows, ...((shopIdResult.data ?? []) as typeof shopFieldRows)];
+    }
+  }
+
+  customerRows = [...new Map(customerRows.map((row) => [row.id, row])).values()];
+  partnerRows = [...new Map(partnerRows.map((row) => [row.id, row])).values()];
+  const matchingOwnerIds = partnerRows.map((partner) => partner.id);
+  let ownerMatchedShops: Array<{
+    id: string;
+    owner_id: string;
+    name: string;
+    phone: string;
+    address: string;
+    area: string;
+    city: string;
+    state: string;
+    verification_status: "pending" | "verified" | "rejected";
+    created_at: string;
+  }> = [];
+  if (matchingOwnerIds.length > 0) {
+    const ownerShopResult = await supabase
+      .from("partner_shops")
+      .select("id, owner_id, name, phone, address, area, city, state, verification_status, created_at")
+      .in("owner_id", matchingOwnerIds)
+      .order("created_at", { ascending: false })
+      .limit(25);
+    if (ownerShopResult.error) throw new Error("Could not search partner businesses.");
+    ownerMatchedShops = (ownerShopResult.data ?? []) as typeof ownerMatchedShops;
+  }
+
+  const shopRows = new Map<string, {
+    id: string;
+    owner_id: string;
+    name: string;
+    phone: string;
+    address: string;
+    area: string;
+    city: string;
+    state: string;
+    verification_status: "pending" | "verified" | "rejected";
+    created_at: string;
+  }>();
+  for (const row of [...shopFieldRows, ...ownerMatchedShops] as Array<{
+    id: string;
+    owner_id: string;
+    name: string;
+    phone: string;
+    address: string;
+    area: string;
+    city: string;
+    state: string;
+    verification_status: "pending" | "verified" | "rejected";
+    created_at: string;
+  }>) {
+    shopRows.set(row.id, row);
+  }
+
+  const ownerIds = [...new Set([...shopRows.values()].map((shop) => shop.owner_id))];
+  const ownerMap = new Map<string, AdminAccount>();
+  if (ownerIds.length > 0) {
+    const ownerResult = await supabase
+      .from("partner_accounts")
+      .select("id, first_name, second_name, last_name, email, phone")
+      .in("id", ownerIds);
+    if (ownerResult.error) throw new Error("Could not search business owners.");
+    for (const owner of (ownerResult.data ?? []) as AdminAccountRow[]) {
+      ownerMap.set(owner.id, {
+        id: owner.id,
+        name: accountName(owner) || "Partner",
+        email: owner.email,
+        phone: owner.phone,
+        createdAt: owner.created_at,
+      });
+    }
+  }
+
+  return {
+    customers: customerRows.map((row) => ({
+      id: row.id,
+      name: accountName(row) || "Customer",
+      email: row.email,
+      phone: row.phone,
+      createdAt: row.created_at,
+    })),
+    partners: partnerRows.map((row) => ({
+      id: row.id,
+      name: accountName(row) || "Partner",
+      email: row.email,
+      phone: row.phone,
+      createdAt: row.created_at,
+      isVerified: row.is_verified ?? false,
+    })),
+    businesses: [...shopRows.values()].map((row) => {
+      const owner = ownerMap.get(row.owner_id);
+      return {
+        id: row.id,
+        name: row.name,
+        phone: row.phone,
+        address: [row.address, row.area, row.city, row.state].filter(Boolean).join(", "),
+        city: row.city,
+        state: row.state,
+        status: row.verification_status,
+        createdAt: row.created_at,
+        ownerName: owner?.name ?? "Partner unavailable",
+        ownerEmail: owner?.email ?? "",
+      };
+    }),
+  };
 }
 
 export async function listPendingPartnerApplications(): Promise<Array<AdminAccount & { shopCount: number }>> {
@@ -434,6 +633,20 @@ export async function listPendingShopApplications(): Promise<AdminShopApplicatio
       },
     };
   });
+}
+
+export async function rejectShopApplication(shopId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("partner_shops")
+    .update({ verification_status: "rejected" })
+    .eq("id", shopId)
+    .eq("verification_status", "pending")
+    .select("id")
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Could not reject shop application: ${error.message}`);
+  }
+  return data !== null;
 }
 
 export async function approveShopApplication(shopId: string): Promise<boolean> {

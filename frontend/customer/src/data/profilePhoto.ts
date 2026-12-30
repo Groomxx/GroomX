@@ -6,6 +6,8 @@ import { getSupabaseClient } from "../../../shared/supabase";
 const bucketName = "customer-avatars";
 const maximumPhotoBytes = 5 * 1024 * 1024;
 const supportedMimeTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const signedUrlRequests = new Map<string, Promise<string | null>>();
 
 export type CustomerPhotoSource = "gallery" | "camera";
 
@@ -111,6 +113,22 @@ export async function uploadCustomerProfilePhoto(
 }
 
 export async function getCustomerProfilePhotoUrl(customerToken: string): Promise<string | null> {
+  const cached = signedUrlCache.get(customerToken);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.url;
+  }
+  const pending = signedUrlRequests.get(customerToken);
+  if (pending) return pending;
+  const request = fetchCustomerProfilePhotoUrl(customerToken);
+  signedUrlRequests.set(customerToken, request);
+  try {
+    return await request;
+  } finally {
+    signedUrlRequests.delete(customerToken);
+  }
+}
+
+async function fetchCustomerProfilePhotoUrl(customerToken: string): Promise<string | null> {
   const payload = await apiRequest<{ photoUrl?: string | null }>("/customer/account/photo-url", {
     headers: { authorization: `Bearer ${customerToken}` },
   }, {
@@ -118,9 +136,24 @@ export async function getCustomerProfilePhotoUrl(customerToken: string): Promise
     fallback: "Could not load your profile photo. Please try again.",
   });
   if (typeof payload.photoUrl !== "string" || !payload.photoUrl) {
+    signedUrlCache.delete(customerToken);
     return null;
   }
+  signedUrlCache.set(customerToken, {
+    url: payload.photoUrl,
+    expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+  });
   return payload.photoUrl;
+}
+
+export function clearCustomerProfilePhotoCache(customerToken?: string): void {
+  if (customerToken) {
+    signedUrlCache.delete(customerToken);
+    signedUrlRequests.delete(customerToken);
+  } else {
+    signedUrlCache.clear();
+    signedUrlRequests.clear();
+  }
 }
 
 export async function removeCustomerProfilePhoto(accountId: string, photoPath: string): Promise<void> {

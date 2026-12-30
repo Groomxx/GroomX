@@ -45,7 +45,6 @@ export type Shop = {
   longitude?: number | null;
   rating: number;
   reviews: number;
-  sampleReviews?: ShopReview[];
   priceFrom: number;
   categories: CategoryId[];
   services: Service[];
@@ -90,12 +89,8 @@ export const shops: Shop[] = [
     id: "gentlemans-cut",
     name: "The Gentleman's Cut",
     area: "Connaught Place",
-    rating: 4.8,
-    reviews: 326,
-    sampleReviews: [
-      { id: "gentlemans-review-1", customerName: "Aman", rating: 5, comment: "Friendly staff and a neat haircut." },
-      { id: "gentlemans-review-2", customerName: "Rohit", rating: 5, comment: "Clean shop and a great fade." },
-    ],
+    rating: 0,
+    reviews: 0,
     priceFrom: 299,
     categories: ["haircut", "beard"],
     services: [
@@ -108,12 +103,8 @@ export const shops: Shop[] = [
     id: "blade-room",
     name: "Blade Room",
     area: "Karol Bagh",
-    rating: 4.6,
-    reviews: 214,
-    sampleReviews: [
-      { id: "blade-review-1", customerName: "Karan", rating: 5, comment: "Quick service and a sharp haircut." },
-      { id: "blade-review-2", customerName: "Nikhil", rating: 4, comment: "Good value and a comfortable shop." },
-    ],
+    rating: 0,
+    reviews: 0,
     priceFrom: 249,
     categories: ["haircut"],
     services: [
@@ -126,12 +117,8 @@ export const shops: Shop[] = [
     id: "royal-fade",
     name: "Royal Fade",
     area: "Saket",
-    rating: 4.7,
-    reviews: 188,
-    sampleReviews: [
-      { id: "royal-review-1", customerName: "Arjun", rating: 5, comment: "The barber listened to exactly what I wanted." },
-      { id: "royal-review-2", customerName: "Dev", rating: 4, comment: "Nice atmosphere and careful service." },
-    ],
+    rating: 0,
+    reviews: 0,
     priceFrom: 349,
     categories: ["haircut", "beard", "massage"],
     services: [
@@ -144,12 +131,8 @@ export const shops: Shop[] = [
     id: "old-delhi",
     name: "Old Delhi Barber Co.",
     area: "Chandni Chowk",
-    rating: 4.5,
-    reviews: 402,
-    sampleReviews: [
-      { id: "old-delhi-review-1", customerName: "Kabir", rating: 5, comment: "A classic cut and very welcoming staff." },
-      { id: "old-delhi-review-2", customerName: "Vikram", rating: 4, comment: "Good haircut at a fair price." },
-    ],
+    rating: 0,
+    reviews: 0,
     priceFrom: 199,
     categories: ["haircut", "beard"],
     services: [
@@ -162,12 +145,8 @@ export const shops: Shop[] = [
     id: "south-court",
     name: "South Court Grooming",
     area: "Hauz Khas",
-    rating: 4.9,
-    reviews: 151,
-    sampleReviews: [
-      { id: "south-court-review-1", customerName: "Ishaan", rating: 5, comment: "Excellent service and a relaxing visit." },
-      { id: "south-court-review-2", customerName: "Mihir", rating: 5, comment: "Great attention to detail." },
-    ],
+    rating: 0,
+    reviews: 0,
     priceFrom: 399,
     categories: ["haircut", "beard", "spa"],
     services: [
@@ -180,12 +159,8 @@ export const shops: Shop[] = [
     id: "lotus-room",
     name: "Lotus Room",
     area: "Defence Colony",
-    rating: 4.8,
-    reviews: 96,
-    sampleReviews: [
-      { id: "lotus-review-1", customerName: "Sana", rating: 5, comment: "A calm space and a lovely facial." },
-      { id: "lotus-review-2", customerName: "Riya", rating: 4, comment: "Professional service and a clean room." },
-    ],
+    rating: 0,
+    reviews: 0,
     priceFrom: 499,
     categories: ["spa", "massage"],
     services: [
@@ -198,12 +173,8 @@ export const shops: Shop[] = [
     id: "stillwater",
     name: "Stillwater Studio",
     area: "Vasant Kunj",
-    rating: 4.7,
-    reviews: 74,
-    sampleReviews: [
-      { id: "stillwater-review-1", customerName: "Anaya", rating: 5, comment: "The massage was relaxing and unhurried." },
-      { id: "stillwater-review-2", customerName: "Meera", rating: 4, comment: "Friendly team and a peaceful atmosphere." },
-    ],
+    rating: 0,
+    reviews: 0,
     priceFrom: 349,
     categories: ["massage", "spa"],
     services: [

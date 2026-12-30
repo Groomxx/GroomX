@@ -10,6 +10,7 @@ import { logInPartner, PARTNER_PENDING_ERROR } from "../../../partner/lib/partne
 import { normalizeIndianPhone } from "../../../shared/identity";
 import { getSupabaseClient } from "../../../shared/supabase";
 import { requestAccountPasswordReset } from "../data/password";
+import { PasswordInput } from "../../../shared/PasswordInput";
 import {
   beginGoogleSignIn,
   registerGoogleProfile,
@@ -526,12 +527,12 @@ export function AuthScreen({
 
       {!googleRegistration ? (
         <>
-          <TextInput
+          <PasswordInput
             value={password}
             onChangeText={setPassword}
             placeholder="Password"
             placeholderTextColor={colors.muted}
-            secureTextEntry
+            iconColor={colors.muted}
             onFocus={() => setPasswordGuide(true)}
             onBlur={() => setPasswordGuide(false)}
             style={inputStyle}
@@ -549,12 +550,12 @@ export function AuthScreen({
       ) : null}
 
       {signup && !googleRegistration ? (
-        <TextInput
+        <PasswordInput
           value={confirmPassword}
           onChangeText={setConfirmPassword}
           placeholder="Confirm password"
           placeholderTextColor={colors.muted}
-          secureTextEntry
+          iconColor={colors.muted}
           style={inputStyle}
         />
       ) : !signup && !adminLoginOnly ? (

@@ -9,6 +9,9 @@ import {
   listAdminPartners,
   listPendingPartnerApplications,
   listPendingShopApplications,
+  globalAdminSearch,
+  normalizeAdminSearchQuery,
+  rejectShopApplication,
 } from "./admin.ts";
 import { getPartnerAnalytics, type AnalyticsPreset } from "./analytics.ts";
 import {
@@ -66,6 +69,7 @@ import {
   parseCustomerProfilePhotoPath,
   parsePartnerShopProfileUpdate,
   parseProfileNameUpdate,
+  isPartnerShopProfileUpdateBody,
   type PartnerShopProfileUpdate,
   type ProfileNameUpdate,
 } from "./profileInputs.ts";
@@ -75,12 +79,22 @@ import { supabase } from "./supabase.ts";
 import {
   listRecipientNotifications,
   markRecipientNotificationsRead,
+  markAllRecipientNotificationsRead,
+  archiveRecipientNotification,
   registerPushToken,
+  deactivatePushToken,
 } from "./notifications.ts";
 import { consumeRateLimit } from "./rateLimit.ts";
+import {
+  deleteShopReview,
+  getShopReviews,
+  parseReviewInput,
+  upsertShopReview,
+} from "./reviews.ts";
 
 const port = Number(process.env.PORT ?? 3000);
 const maxBodyBytes = 1024 * 1024;
+const startedAt = Date.now();
 
 class PayloadTooLargeError extends Error {}
 
@@ -162,13 +176,6 @@ function isProfileNameUpdateBody(value: unknown): value is ProfileNameUpdate {
     typeof value.firstName === "string" &&
     typeof value.secondName === "string" &&
     typeof value.lastName === "string";
-}
-
-function isPartnerShopProfileUpdateBody(value: unknown): value is PartnerShopProfileUpdate {
-  const fields = ["name", "description", "address", "area", "city", "state", "postalCode"];
-  return isRecord(value) &&
-    Object.keys(value).every((field) => fields.includes(field)) &&
-    fields.every((field) => typeof value[field] === "string");
 }
 
 function isCustomerProfilePhotoBody(value: unknown): value is { photoPath: string } {
@@ -670,19 +677,38 @@ async function handleCustomerNotifications(req: IncomingMessage, res: ServerResp
     }
     return;
   }
-  if (req.method !== "PATCH") {
-    send(res, 405, { error: "Use GET or PATCH for notifications." }, { allow: "GET, PATCH, OPTIONS" });
+  if (req.method === "DELETE") {
+    const body = await readBody(req, res, (value): value is { notificationId: string } =>
+      isRecord(value) &&
+      Object.keys(value).length === 1 &&
+      typeof value.notificationId === "string",
+    );
+    if (!body) return;
+    try {
+      await archiveRecipientNotification(session.userId, "customer", body.notificationId);
+      send(res, 200, { ok: true });
+    } catch (error) {
+      send(res, 400, { error: error instanceof Error ? error.message : "Could not delete the notification." });
+    }
     return;
   }
-  const body = await readBody(req, res, (value): value is { notificationIds: string[] } =>
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use GET, PATCH or DELETE for notifications." }, { allow: "GET, PATCH, DELETE, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, (value): value is { notificationIds?: string[]; markAll?: true } =>
     isRecord(value) &&
-    Object.keys(value).length === 1 &&
-    Array.isArray(value.notificationIds) &&
-    value.notificationIds.every((id) => typeof id === "string"),
+    ((Object.keys(value).length === 1 && Array.isArray(value.notificationIds) &&
+      value.notificationIds.every((id) => typeof id === "string")) ||
+      (Object.keys(value).length === 1 && value.markAll === true)),
   );
   if (!body) return;
   try {
-    await markRecipientNotificationsRead(session.userId, "customer", body.notificationIds);
+    if (body.markAll) {
+      await markAllRecipientNotificationsRead(session.userId, "customer");
+    } else if (body.notificationIds) {
+      await markRecipientNotificationsRead(session.userId, "customer", body.notificationIds);
+    }
     send(res, 200, { ok: true });
   } catch (error) {
     send(res, 500, { error: error instanceof Error ? error.message : "Could not update notifications." });
@@ -700,19 +726,38 @@ async function handlePartnerNotifications(req: IncomingMessage, res: ServerRespo
     }
     return;
   }
-  if (req.method !== "PATCH") {
-    send(res, 405, { error: "Use GET or PATCH for notifications." }, { allow: "GET, PATCH, OPTIONS" });
+  if (req.method === "DELETE") {
+    const body = await readBody(req, res, (value): value is { notificationId: string } =>
+      isRecord(value) &&
+      Object.keys(value).length === 1 &&
+      typeof value.notificationId === "string",
+    );
+    if (!body) return;
+    try {
+      await archiveRecipientNotification(session.userId, "partner", body.notificationId);
+      send(res, 200, { ok: true });
+    } catch (error) {
+      send(res, 400, { error: error instanceof Error ? error.message : "Could not delete the notification." });
+    }
     return;
   }
-  const body = await readBody(req, res, (value): value is { notificationIds: string[] } =>
+  if (req.method !== "PATCH") {
+    send(res, 405, { error: "Use GET, PATCH or DELETE for notifications." }, { allow: "GET, PATCH, DELETE, OPTIONS" });
+    return;
+  }
+  const body = await readBody(req, res, (value): value is { notificationIds?: string[]; markAll?: true } =>
     isRecord(value) &&
-    Object.keys(value).length === 1 &&
-    Array.isArray(value.notificationIds) &&
-    value.notificationIds.every((id) => typeof id === "string"),
+    ((Object.keys(value).length === 1 && Array.isArray(value.notificationIds) &&
+      value.notificationIds.every((id) => typeof id === "string")) ||
+      (Object.keys(value).length === 1 && value.markAll === true)),
   );
   if (!body) return;
   try {
-    await markRecipientNotificationsRead(session.userId, "partner", body.notificationIds);
+    if (body.markAll) {
+      await markAllRecipientNotificationsRead(session.userId, "partner");
+    } else if (body.notificationIds) {
+      await markRecipientNotificationsRead(session.userId, "partner", body.notificationIds);
+    }
     send(res, 200, { ok: true });
   } catch (error) {
     send(res, 500, { error: error instanceof Error ? error.message : "Could not update notifications." });
@@ -720,8 +765,8 @@ async function handlePartnerNotifications(req: IncomingMessage, res: ServerRespo
 }
 
 async function handlePushToken(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (req.method !== "POST") {
-    send(res, 405, { error: "Use POST to register this device." }, { allow: "POST, OPTIONS" });
+  if (req.method !== "POST" && req.method !== "DELETE") {
+    send(res, 405, { error: "Use POST or DELETE for this device." }, { allow: "POST, DELETE, OPTIONS" });
     return;
   }
   const body = await readBody(req, res, (value): value is {
@@ -747,13 +792,18 @@ async function handlePushToken(req: IncomingMessage, res: ServerResponse): Promi
     return;
   }
   try {
-    await registerPushToken({
-      authUserId: data.user.id,
-      role: body.role,
-      expoPushToken: body.expoPushToken,
-      deviceId: body.deviceId,
-    });
-    send(res, 200, { ok: true });
+    if (req.method === "DELETE") {
+      await deactivatePushToken(data.user.id, body.role, body.expoPushToken);
+      send(res, 200, { ok: true });
+    } else {
+      await registerPushToken({
+        authUserId: data.user.id,
+        role: body.role,
+        expoPushToken: body.expoPushToken,
+        deviceId: body.deviceId,
+      });
+      send(res, 200, { ok: true });
+    }
   } catch (error) {
     send(res, 400, { error: error instanceof Error ? error.message : "Could not register this device." });
   }
@@ -1258,6 +1308,48 @@ async function handleAdminDashboard(req: IncomingMessage, res: ServerResponse): 
   }
 }
 
+async function handleAdminSearch(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  if (!adminSession(req, res)) return;
+  if (req.method !== "GET") {
+    send(res, 405, { error: "Use GET to search." }, { allow: "GET, OPTIONS" });
+    return;
+  }
+  const query = normalizeAdminSearchQuery(url.searchParams.get("q"));
+  if (!query) {
+    send(res, 400, { error: "Enter at least one search character." });
+    return;
+  }
+  try {
+    send(res, 200, await globalAdminSearch(query));
+  } catch (error) {
+    console.error("Admin global search failed:", error);
+    send(res, 500, { error: "Could not complete the admin search." });
+  }
+}
+
+async function handleAdminShopReject(
+  req: IncomingMessage,
+  res: ServerResponse,
+  shopId: string,
+): Promise<void> {
+  if (!adminSession(req, res)) return;
+  if (req.method !== "POST") {
+    send(res, 405, { error: "Use POST to reject a shop application." }, { allow: "POST, OPTIONS" });
+    return;
+  }
+  try {
+    const rejected = await rejectShopApplication(shopId);
+    if (!rejected) {
+      send(res, 409, { error: "This application is no longer pending." });
+      return;
+    }
+    send(res, 200, { ok: true });
+  } catch (error) {
+    console.error("Shop application rejection failed:", error);
+    send(res, 500, { error: "Could not reject this shop application." });
+  }
+}
+
 async function handleAdminDirectory(
   req: IncomingMessage,
   res: ServerResponse,
@@ -1293,6 +1385,67 @@ async function handleAdminDirectory(
   }
 }
 
+async function handleShopReviews(
+  req: IncomingMessage,
+  res: ServerResponse,
+  shopId: string,
+  url: URL,
+): Promise<void> {
+  if (req.method === "GET") {
+    let authUserId: string | undefined;
+    const authorization = req.headers.authorization ?? "";
+    const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    if (token) {
+      const { data } = await supabase.auth.getUser(token);
+      authUserId = data.user?.id;
+    }
+    try {
+      send(res, 200, await getShopReviews(shopId, authUserId));
+    } catch (error) {
+      send(res, 400, { error: error instanceof Error ? error.message : "Could not load shop reviews." });
+    }
+    return;
+  }
+  if (req.method !== "POST" && req.method !== "DELETE") {
+    send(res, 405, { error: "Use GET, POST or DELETE for shop reviews." }, { allow: "GET, POST, DELETE, OPTIONS" });
+    return;
+  }
+  const session = customerSession(req, res);
+  if (!session) return;
+  if (req.method === "DELETE") {
+    const reviewId = url.searchParams.get("reviewId");
+    if (!reviewId) {
+      send(res, 400, { error: "Choose a review to delete." });
+      return;
+    }
+    try {
+      await deleteShopReview(session.userId, reviewId);
+      send(res, 200, { ok: true });
+    } catch (error) {
+      send(res, 400, { error: error instanceof Error ? error.message : "Could not delete the review." });
+    }
+    return;
+  }
+  const body = await readBody(req, res, (value): value is Record<string, unknown> =>
+    isRecord(value),
+  );
+  if (!body) return;
+  const parsed = parseReviewInput(body);
+  if ("error" in parsed) {
+    send(res, 400, { error: parsed.error });
+    return;
+  }
+  if (parsed.shopId !== shopId) {
+    send(res, 400, { error: "The shop ID in the review does not match this request." });
+    return;
+  }
+  try {
+    send(res, 200, await upsertShopReview(session.userId, parsed));
+  } catch (error) {
+    send(res, 400, { error: error instanceof Error ? error.message : "Could not save the review." });
+  }
+}
+
 async function handlePublicShops(res: ServerResponse): Promise<void> {
   try {
     send(res, 200, { shops: await listVerifiedShops() });
@@ -1310,11 +1463,20 @@ const server = createServer((req, res) => {
     return;
   }
   if (path === "/" && req.method === "GET") {
-    send(res, 200, { ok: true, message: "GroomX backend is running." });
+    send(res, 200, {
+      ok: true,
+      message: "GroomX backend is running.",
+      uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+    });
     return;
   }
   if (path === "/shops" && req.method === "GET") {
     void handlePublicShops(res);
+    return;
+  }
+  const shopReviewMatch = path.match(/^\/shops\/([0-9a-f-]+)\/reviews$/i);
+  if (shopReviewMatch) {
+    void handleShopReviews(req, res, shopReviewMatch[1], url);
     return;
   }
   if (path === "/availability" && req.method === "GET") {
@@ -1443,6 +1605,10 @@ const server = createServer((req, res) => {
     void handleAdminDashboard(req, res);
     return;
   }
+  if (path === "/admin/search") {
+    void handleAdminSearch(req, res, url);
+    return;
+  }
   const adminDirectoryMatch = path.match(/^\/admin\/(customers|partners|businesses)$/);
   if (adminDirectoryMatch) {
     void handleAdminDirectory(
@@ -1469,6 +1635,11 @@ const server = createServer((req, res) => {
   const adminApprovalMatch = path.match(/^\/admin\/shops\/([0-9a-f-]+)\/approve$/i);
   if (adminApprovalMatch) {
     void handleAdminShops(req, res, adminApprovalMatch[1]);
+    return;
+  }
+  const adminRejectMatch = path.match(/^\/admin\/shops\/([0-9a-f-]+)\/reject$/i);
+  if (adminRejectMatch) {
+    void handleAdminShopReject(req, res, adminRejectMatch[1]);
     return;
   }
   if (path === "/partner/shops") {
@@ -1503,7 +1674,10 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, "0.0.0.0", () => {
-  console.log(`GroomX backend listening on port ${port}.`);
+  console.log(`GroomX backend listening on http://localhost:${port}`);
+  console.log(`Environment: ${process.env.NODE_ENV ?? "development"}`);
+  console.log(`LAN access: http://<laptop-LAN-IP>:${port}`);
+  console.log(`Health check: http://localhost:${port}/`);
 });
 
 void processExpiredBookingApprovals().catch((error: unknown) => {

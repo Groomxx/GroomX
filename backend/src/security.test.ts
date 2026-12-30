@@ -3,6 +3,7 @@ import { scryptSync } from "node:crypto";
 import { test } from "node:test";
 import { hashPassword, passwordMatches, passwordProblem } from "./passwords.ts";
 import { consumeRateLimit } from "./rateLimit.ts";
+import { formatUnreadNotificationCount } from "../../frontend/shared/notificationUi.ts";
 
 test("password verification remains compatible with existing scrypt hashes", async () => {
   const password = "GroomX-Test-Password-42!";
@@ -34,4 +35,11 @@ test("rate limits attempts per key until the window expires", () => {
     retryAfterSeconds: 58,
   });
   assert.deepEqual(consumeRateLimit(key, 2, 60_000, 61_000), { allowed: true });
+});
+
+test("notification badges hide zero and cap counts at 99+", () => {
+  assert.equal(formatUnreadNotificationCount(0), "");
+  assert.equal(formatUnreadNotificationCount(1), "1");
+  assert.equal(formatUnreadNotificationCount(99), "99");
+  assert.equal(formatUnreadNotificationCount(100), "99+");
 });

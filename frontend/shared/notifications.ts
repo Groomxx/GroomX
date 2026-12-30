@@ -142,6 +142,29 @@ export async function registerGroomXPushToken(
   return token.data;
 }
 
+export async function deactivateGroomXPushToken(
+  supabaseAccessToken: string,
+  role: "customer" | "partner",
+): Promise<void> {
+  const projectId =
+    Constants.expoConfig?.extra?.eas?.projectId ??
+    Constants.easConfig?.projectId;
+  const token = await Notifications.getExpoPushTokenAsync(
+    projectId ? { projectId: String(projectId) } : undefined,
+  );
+  await apiRequest<{ ok: true }>("/push-tokens", {
+    method: "DELETE",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${supabaseAccessToken}`,
+    },
+    body: JSON.stringify({ expoPushToken: token.data, role }),
+  }, {
+    operation: "deactivate device notifications",
+    fallback: "Could not deactivate notifications on this device.",
+  });
+}
+
 export function getCustomerNotifications(token: string): Promise<{ notifications: GroomXNotification[] }> {
   return apiRequest<{ notifications: GroomXNotification[] }>("/customer/notifications", {
     headers: { authorization: `Bearer ${token}` },
@@ -191,5 +214,49 @@ export function markPartnerNotificationsRead(
   }, {
     operation: "update partner notifications",
     fallback: "Could not update notifications.",
+  });
+}
+
+export function markAllCustomerNotificationsRead(token: string): Promise<{ ok: true }> {
+  return apiRequest<{ ok: true }>("/customer/notifications", {
+    method: "PATCH",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ markAll: true }),
+  }, {
+    operation: "mark all customer notifications read",
+    fallback: "Could not mark notifications as read.",
+  });
+}
+
+export function markAllPartnerNotificationsRead(token: string): Promise<{ ok: true }> {
+  return apiRequest<{ ok: true }>("/partner/notifications", {
+    method: "PATCH",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ markAll: true }),
+  }, {
+    operation: "mark all partner notifications read",
+    fallback: "Could not mark notifications as read.",
+  });
+}
+
+export function deleteCustomerNotification(token: string, notificationId: string): Promise<{ ok: true }> {
+  return apiRequest<{ ok: true }>("/customer/notifications", {
+    method: "DELETE",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ notificationId }),
+  }, {
+    operation: "delete customer notification",
+    fallback: "Could not delete the notification.",
+  });
+}
+
+export function deletePartnerNotification(token: string, notificationId: string): Promise<{ ok: true }> {
+  return apiRequest<{ ok: true }>("/partner/notifications", {
+    method: "DELETE",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ notificationId }),
+  }, {
+    operation: "delete partner notification",
+    fallback: "Could not delete the notification.",
   });
 }

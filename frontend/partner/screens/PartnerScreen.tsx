@@ -17,17 +17,14 @@ import type { ImagePickerAsset } from "expo-image-picker";
 import { getUserFacingError } from "../../shared/api";
 import { deleteSession, getSession, setSession } from "../../shared/sessionStorage";
 import { getSupabaseClient } from "../../shared/supabase";
+import { PasswordInput } from "../../shared/PasswordInput";
 import {
-  getPartnerNotifications,
-  markPartnerNotificationsRead,
-  subscribeGroomXNotifications,
-  type GroomXNotification,
+  deactivateGroomXPushToken,
 } from "../../shared/notifications";
 import { ShopApplicationForm } from "../components/ShopApplicationForm";
 import { PartnerAnalyticsPanel } from "../components/PartnerAnalytics";
 import { PasswordUpdateScreen } from "../../customer/src/screens/PasswordUpdateScreen";
 import { PARTNER_TERMS_VERSION } from "../lib/partner-terms";
-import { dummyReviewsForShop } from "../lib/dummy-reviews";
 import { useTheme, type AppColors } from "../../customer/src/ui/theme";
 import {
   beginGoogleSignIn,
@@ -39,6 +36,7 @@ import {
   getPartnerAccount,
   getPartnerBookings,
   getPartnerVisitHistory,
+  getPartnerShopReviews,
   markPartnerBookingPaid,
   signUpPartner,
   deleteIncompletePartnerShop,
@@ -246,9 +244,17 @@ export default function PartnerHomeScreen({
   const [editingShopDetails, setEditingShopDetails] = useState(false);
   const [savingShopDetails, setSavingShopDetails] = useState(false);
   const [shopProfileDraft, setShopProfileDraft] = useState<PartnerShopProfileUpdate | null>(null);
-  const [notifications, setNotifications] = useState<GroomXNotification[]>([]);
-  const [notificationsError, setNotificationsError] = useState("");
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [partnerShopReviews, setPartnerShopReviews] = useState<{
+    averageRating: number;
+    reviewCount: number;
+    reviews: {
+      id: string;
+      customerName: string;
+      rating: number;
+      reviewText: string;
+      createdAt: string;
+    }[];
+  } | null>(null);
 
   useEffect(() => {
     if (partnerName) onPartnerNameChange?.(partnerName);
@@ -391,66 +397,6 @@ export default function PartnerHomeScreen({
     };
   }, [bookingShopId, mode, token]);
 
-  useEffect(() => {
-    if (!token || !partnerAccount?.id) return;
-    let active = true;
-    const refresh = async () => {
-      try {
-        const result = await getPartnerNotifications(token);
-        if (active) {
-          setNotifications(result.notifications);
-          setNotificationsError("");
-        }
-      } catch (reason) {
-        if (active) {
-          setNotificationsError(getUserFacingError(reason, "Could not load notifications."));
-        }
-      }
-    };
-    void refresh();
-    const unsubscribe = subscribeGroomXNotifications(partnerAccount.id, () => void refresh());
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [partnerAccount?.id, token]);
-
-  async function togglePartnerNotifications() {
-    const opening = !notificationsOpen;
-    setNotificationsOpen(opening);
-    if (!opening) return;
-    const unread = notifications.filter((item) => !item.isRead).map((item) => item.id);
-    if (unread.length === 0) return;
-    try {
-      await markPartnerNotificationsRead(token, unread);
-      setNotifications((current) => current.map((item) =>
-        unread.includes(item.id) ? { ...item, isRead: true } : item,
-      ));
-    } catch (reason) {
-      setNotificationsError(getUserFacingError(reason, "Could not update notifications."));
-    }
-  }
-
-  async function openPartnerNotification(item: GroomXNotification) {
-    setNotificationsOpen(false);
-    if (!item.isRead) {
-      try {
-        await markPartnerNotificationsRead(token, [item.id]);
-        setNotifications((current) => current.map((notification) =>
-          notification.id === item.id ? { ...notification, isRead: true } : notification,
-        ));
-      } catch (reason) {
-        setNotificationsError(getUserFacingError(reason, "Could not update notification status."));
-      }
-    }
-    const shopId = typeof item.data.shopId === "string" ? item.data.shopId : "";
-    if (shopId && shops.some((shop) => shop.id === shopId)) {
-      setSelectedNotificationBookingId(item.bookingId ?? "");
-      await openBookings(shopId);
-    } else {
-      setMode("shops");
-    }
-  }
 
   async function retryLoadPartnerAccount() {
     setError("");
@@ -519,12 +465,15 @@ export default function PartnerHomeScreen({
       city: target.city,
       state: target.state,
       postalCode: target.postalCode,
-      openingHours: target.openingHours.map((hours) => ({
-        day: hours.day,
-        open: hours.open,
-        opensAt: hours.opensAt,
-        closesAt: hours.closesAt,
-      })),
+      openingHours: weekdays.map((day) => {
+        const hours = target.openingHours.find((item) => item.day === day);
+        return {
+          day,
+          open: hours?.open ?? false,
+          opensAt: hours?.open ? (hours.opensAt ?? "09:00") : null,
+          closesAt: hours?.open ? (hours.closesAt ?? "18:00") : null,
+        };
+      }),
     });
     setError("");
     setNotice("");
@@ -538,10 +487,21 @@ export default function PartnerHomeScreen({
     setSavingShopDetails(true);
     try {
       const result = await updatePartnerShopDetails(token, shopId, shopProfileDraft);
-      setShops((current) => current.map((item) => item.id === shopId ? result.shop : item));
+      let refreshedShop = result.shop;
+      let refreshFailed = false;
+      try {
+        const refreshed = await getMyShops(token);
+        refreshedShop = refreshed.shops.find((item) => item.id === shopId) ?? result.shop;
+        setShops(refreshed.shops);
+      } catch {
+        refreshFailed = true;
+        setShops((current) => current.map((item) => item.id === shopId ? refreshedShop : item));
+      }
       setEditingShopDetails(false);
       setShopProfileDraft(null);
-      setNotice("Shop details updated.");
+      setNotice(refreshFailed
+        ? "Shop details saved, but the refreshed shop data could not be loaded."
+        : "Shop details updated.");
     } catch (reason) {
       setError(getUserFacingError(reason, "Could not save your shop details. Please try again."));
     } finally {
@@ -857,8 +817,12 @@ export default function PartnerHomeScreen({
     setLoading(true);
     setError("");
     try {
-      const result = await getPartnerBookings(token, shopId);
+      const [result, reviewResult] = await Promise.all([
+        getPartnerBookings(token, shopId),
+        getPartnerShopReviews(token, shopId),
+      ]);
       setBookings(result.bookings);
+      setPartnerShopReviews(reviewResult);
       setBookingShopId(shopId);
       setSelectedShopId(shopId);
       setMode("shop_management");
@@ -901,6 +865,14 @@ export default function PartnerHomeScreen({
   }
 
   async function signOut() {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      const { data } = await supabase.auth.getSession();
+      if (data.session) {
+        await deactivateGroomXPushToken(data.session.access_token, "partner").catch(() => undefined);
+      }
+      await supabase.auth.signOut();
+    }
     await deleteSession(sessionKey);
     setLocalToken("");
     onPartnerTokenChange?.("");
@@ -1081,7 +1053,13 @@ export default function PartnerHomeScreen({
               style={inputStyle}
             />
             {!googleRegistration ? (
-              <TextInput value={password} onChangeText={setPassword} placeholder="Password" secureTextEntry style={inputStyle} />
+              <PasswordInput
+                value={password}
+                onChangeText={setPassword}
+                placeholder="Password"
+                iconColor={colors.muted}
+                style={inputStyle}
+              />
             ) : null}
             {error ? <Text style={styles.error}>{error}</Text> : null}
             <ActionButton
@@ -1261,29 +1239,6 @@ export default function PartnerHomeScreen({
             )}
 
             <Text style={styles.dashboardSectionTitle}>Manage your business</Text>
-            <ActionButton
-              title={`Notifications${notifications.some((item) => !item.isRead) ? ` (${notifications.filter((item) => !item.isRead).length} new)` : ""}`}
-              onPress={() => void togglePartnerNotifications()}
-            />
-            {notificationsOpen ? (
-              <View style={styles.shopCard}>
-                {notificationsError ? <Text style={styles.error}>{notificationsError}</Text> : null}
-                {notifications.length === 0 ? (
-                  <Text style={styles.shopAddress}>No notifications yet.</Text>
-                ) : notifications.slice(0, 25).map((item) => (
-                  <Pressable
-                    key={item.id}
-                    accessibilityRole="button"
-                    onPress={() => void openPartnerNotification(item)}
-                    style={styles.dashboardTile}
-                  >
-                    <Text style={styles.shopName}>{item.title}</Text>
-                    <Text style={styles.shopAddress}>{item.message}</Text>
-                    {!item.isRead ? <Text style={styles.status}>New</Text> : null}
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
             <View style={styles.dashboardGrid}>
               {dashboardActions.map((action) => (
                 <Pressable
@@ -1375,8 +1330,6 @@ export default function PartnerHomeScreen({
             if (!selectedShop) {
               return <Text style={styles.shopAddress}>This shop is not available for your account.</Text>;
             }
-            const reviews = dummyReviewsForShop(selectedShop.id, selectedShop.name);
-            const average = reviews.reduce((total, review) => total + review.rating, 0) / reviews.length;
             return (
               <ScrollView contentContainerStyle={styles.form}>
                 {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -1512,8 +1465,8 @@ export default function PartnerHomeScreen({
                                     ? {
                                         ...item,
                                         open: !item.open,
-                                        opensAt: item.opensAt ?? "09:00",
-                                        closesAt: item.closesAt ?? "18:00",
+                                        opensAt: item.open ? null : (item.opensAt ?? "09:00"),
+                                        closesAt: item.open ? null : (item.closesAt ?? "18:00"),
                                       }
                                     : item,
                                 );
@@ -1593,18 +1546,30 @@ export default function PartnerHomeScreen({
                   <ActionButton title="View bookings" onPress={() => void openBookings(selectedShop.id)} />
                 </View>
 
-                <View style={styles.dashboardNav}>
+                <View style={styles.shopCard}>
                   <Text style={styles.navLabel}>Customer Reviews</Text>
-                  <Text style={styles.shopAddress}>{average.toFixed(1)} stars · {reviews.length} illustrative reviews</Text>
-                  <Text style={styles.notice}>Dummy data only. Real customer review submission is not enabled.</Text>
+                  {partnerShopReviews ? (
+                    <>
+                      <Text style={styles.shopAddress}>
+                        {partnerShopReviews.averageRating.toFixed(1)} stars · {partnerShopReviews.reviewCount} reviews
+                      </Text>
+                      {partnerShopReviews.reviews.length === 0 ? (
+                        <Text style={styles.shopAddress}>No genuine customer reviews yet.</Text>
+                      ) : partnerShopReviews.reviews.map((review) => (
+                        <View key={review.id} style={styles.dashboardTile}>
+                          <Text style={styles.shopName}>{review.customerName} · {review.rating}/5</Text>
+                          {review.reviewText ? (
+                            <Text style={styles.shopAddress}>{review.reviewText}</Text>
+                          ) : null}
+                          <Text style={styles.shopAddress}>{new Date(review.createdAt).toLocaleDateString()}</Text>
+                        </View>
+                      ))}
+                    </>
+                  ) : (
+                    <Text style={styles.shopAddress}>Loading customer reviews...</Text>
+                  )}
                 </View>
-                {reviews.map((review) => (
-                  <View key={review.id} style={styles.shopCard}>
-                    <Text style={styles.shopName}>{review.customerName} · {review.rating}/5</Text>
-                    <Text style={styles.shopAddress}>{review.comment}</Text>
-                    <Text style={styles.shopAddress}>{review.date}</Text>
-                  </View>
-                ))}
+
                 <ActionButton title="Back to existing shops" onPress={() => setMode("shops")} />
               </ScrollView>
             );

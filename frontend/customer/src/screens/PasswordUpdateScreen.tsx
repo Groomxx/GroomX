@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput } from "react-native";
+import { Pressable, StyleSheet, Text } from "react-native";
 import { getUserFacingError } from "../../../shared/api";
+import { PasswordInput } from "../../../shared/PasswordInput";
 import { updateAccountPassword } from "../data/password";
 import { BackLink, Screen } from "../ui/Screen";
 import { useTheme } from "../ui/theme";
@@ -79,24 +80,24 @@ export function PasswordUpdateScreen({
         </>
       ) : (
         <>
-          <TextInput
+          <PasswordInput
             value={password}
             onChangeText={setPassword}
             placeholder="New password"
             placeholderTextColor={colors.muted}
             autoCapitalize="none"
             autoComplete="new-password"
-            secureTextEntry
+            iconColor={colors.muted}
             style={[styles.input, { backgroundColor: colors.card, color: colors.text }]}
           />
-          <TextInput
+          <PasswordInput
             value={confirmation}
             onChangeText={setConfirmation}
             placeholder="Confirm new password"
             placeholderTextColor={colors.muted}
             autoCapitalize="none"
             autoComplete="new-password"
-            secureTextEntry
+            iconColor={colors.muted}
             style={[styles.input, { backgroundColor: colors.card, color: colors.text }]}
           />
           {error ? <Text style={styles.error}>{error}</Text> : null}

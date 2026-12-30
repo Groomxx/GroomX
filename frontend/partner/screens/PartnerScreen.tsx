@@ -60,7 +60,7 @@ import {
 import { normalizeIndianPhone } from "../../shared/identity";
 import { pickShopPhotoAssets } from "../lib/shop-photos";
 
-type ScreenMode = "login" | "signup" | "application" | "pending" | "dashboard" | "shops" | "shop_management" | "bookings" | "history" | "analytics";
+type ScreenMode = "login" | "signup" | "application" | "pending" | "dashboard" | "shops" | "shop_management" | "booking_shop_picker" | "bookings" | "history" | "analytics";
 
 const sessionKey = "groomx-partner-session";
 const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -293,6 +293,16 @@ export default function PartnerHomeScreen({
       setLoading(false);
     }
   }, [setBookingShopId, setBookings, setError, setLoading, setMode, setNotice, token]);
+
+  function startViewingBookings() {
+    setError("");
+    setNotice("");
+    if (shops.length === 1) {
+      void openBookings(shops[0].id);
+      return;
+    }
+    setMode("booking_shop_picker");
+  }
 
   useEffect(() => {
     if (googleRegistration || initialMode === "signup" || initialMode === "pending") {
@@ -959,6 +969,12 @@ export default function PartnerHomeScreen({
       onPress: () => void openHistory(),
     },
     {
+      title: "View bookings",
+      description: "View appointments for your shops",
+      icon: "calendar-month-outline" as const,
+      onPress: startViewingBookings,
+    },
+    {
       title: "Business analytics",
       description: "Explore revenue and performance",
       icon: "chart-box-outline" as const,
@@ -1010,6 +1026,8 @@ export default function PartnerHomeScreen({
                   ? "Partner account under review"
                 : mode === "dashboard"
                   ? (partnerName ? `Welcome, ${partnerName}` : "Partner Dashboard")
+                : mode === "booking_shop_picker"
+                  ? "Choose a shop"
                 : mode === "bookings"
                   ? "Shop bookings"
                   : mode === "history"
@@ -1027,6 +1045,8 @@ export default function PartnerHomeScreen({
                 ? "Your application is with the GroomX admin team."
               : mode === "dashboard"
                 ? "Manage your shops, appointments, history, and business performance."
+              : mode === "booking_shop_picker"
+                ? "Select a shop to view its bookings."
               : mode === "shop_management"
                 ? "View this shop's bookings and illustrative customer reviews."
               : mode === "bookings"
@@ -1246,7 +1266,11 @@ export default function PartnerHomeScreen({
                   accessibilityRole="button"
                   accessibilityLabel={action.title}
                   onPress={action.onPress}
-                  style={({ pressed }) => [styles.dashboardTile, pressed && styles.dashboardTilePressed]}
+                  style={({ pressed }) => [
+                    styles.dashboardTile,
+                    action.title === "Manage shops" && { flexBasis: "49%", flexGrow: 0 },
+                    pressed && styles.dashboardTilePressed,
+                  ]}
                 >
                   <View style={styles.dashboardTileTop}>
                     <View style={styles.dashboardTileIcon}>
@@ -1283,6 +1307,24 @@ export default function PartnerHomeScreen({
             <Pressable onPress={() => void signOut()}>
               <Text style={styles.link}>Log out</Text>
             </Pressable>
+          </ScrollView>
+        ) : null}
+
+        {mode === "booking_shop_picker" ? (
+          <ScrollView contentContainerStyle={styles.form}>
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+            {shops.map((item) => (
+              <View key={item.id} style={styles.shopCard}>
+                <Text style={styles.shopName}>{item.name}</Text>
+                <Text style={styles.shopAddress}>{item.area}, {item.city}, {item.state}</Text>
+                <ActionButton
+                  title={loading ? "Loading bookings..." : "View bookings"}
+                  disabled={loading}
+                  onPress={() => void openBookings(item.id)}
+                />
+              </View>
+            ))}
+            <ActionButton title="Back to partner dashboard" onPress={() => setMode("dashboard")} />
           </ScrollView>
         ) : null}
 
@@ -1543,7 +1585,6 @@ export default function PartnerHomeScreen({
                       />
                     </>
                   )}
-                  <ActionButton title="View bookings" onPress={() => void openBookings(selectedShop.id)} />
                 </View>
 
                 <View style={styles.shopCard}>

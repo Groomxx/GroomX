@@ -83,3 +83,14 @@
 - Verified 13 local migrations match 13 remote migrations.
 - Verified frontend lint, frontend TypeScript, backend tests, backend TypeScript, and Supabase migration dry-run status.
 - Made no application, database, deployment, or Git history changes.
+
+## 2026-12-30
+
+### Production OTA runtime compatibility
+
+- Published Android production OTA group `7892b9a7-0b6d-4120-b91e-71c6d7ef6397` targets runtime `1.0.4`.
+- The latest finished Play Store Android build found in EAS is version/runtime `1.0.3` (version code 6), so it cannot receive the `1.0.4` update.
+- Compared current dependencies with the latest existing runtime `1.0.3` OTA source; Expo, React Native, and native module dependencies match.
+- Published current Android frontend bundle as production OTA group `2d47a7e5-43cc-4284-86be-b431532d3a6c` for runtime `1.0.3`, without creating a new AAB.
+- Temporarily set `frontend/app.json` runtime version to `1.0.3` for the publish, then restored the `appVersion` policy. No lasting runtime configuration change remains.
+- The OTA export and EAS publish succeeded. Physical-device receipt and UI behavior still need confirmation by reopening the app on a compatible production install.

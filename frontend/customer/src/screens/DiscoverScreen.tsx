@@ -478,7 +478,7 @@ function HomeFeed({
 
       {shownHighlights.length === 0 ? null : (
         <>
-          <Text style={styles.section}>jitu bhaiya</Text>
+          <Text style={styles.section}>Videos for you</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             {shownHighlights.map((clip) => (
               <HighlightCard
